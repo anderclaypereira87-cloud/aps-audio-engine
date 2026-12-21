@@ -30,6 +30,19 @@
     const p=Object.hasOwn(profiles,data?.profile)?data.profile:'close';
     return {...f,enabled:data?.enabled===true,profile:p};
   }
+  // Starting points for the same transparent channel compressor, not hardware emulations.
+  const compModes=Object.freeze({
+    peaks:['Segurar picos',-13,4,8,3,95],
+    bass:['Firmar o baixo',-22,3,12,24,145],
+    punch:['Dar ataque à bateria',-19,4,10,34,110],
+    voice:['Estabilizar a voz',-21,2.7,16,12,160],
+    glue:['Unir a dinâmica do grupo',-16,1.6,18,30,230]
+  });
+  function compPreset(id){
+    if(!Object.hasOwn(compModes,id))return null;
+    const [,threshold,ratio,knee,attack,release]=compModes[id];
+    return sanitizeComp({threshold,ratio,knee,attack,release,enabled:true});
+  }
   const sanitizeComp=data=>({...safe(data,compFields),enabled:data?.enabled===true});
   let worker=null, id=0;const pending=new Map(), cache=new WeakMap();
   function workerFail(error){
@@ -115,6 +128,11 @@
     controls(b,fields,bleed,(k,v)=>{const next={...bleed,[k]:v,profile:select.value};if(next.sidechainLP&&next.sidechainHP>=next.sidechainLP){say('O passa-altas do detector deve ficar abaixo do passa-baixas.',true);b.querySelector('[data-param="'+k+'"]').value=bleed[k];return;}change('bleed',next,'bleed');});
     const comp=sanitizeComp(t.channelComp);
     c.append(make('summary','Compressor de canal'),make('p','Tem prioridade sobre a compressão automática enquanto estiver ativado.','sub'));
+    const choose=make('select');choose.setAttribute('aria-label','Ponto de partida do compressor');
+    const first=make('option','Escolher pelo resultado…');first.value='';choose.append(first);
+    for(const [id,[label]] of Object.entries(compModes)){const option=make('option',label);option.value=id;choose.append(option);}
+    choose.onchange=()=>{const values=compPreset(choose.value);if(values)change('channelComp',values,'comp');};
+    c.append(choose);
     check(c,' Ativar compressor manual',comp.enabled,v=>change('channelComp',{...comp,enabled:v},'comp'));
     controls(c,compFields,comp,(k,v)=>change('channelComp',{...comp,[k]:v},'comp'));
     if(detach==='bleed')b.open=true;if(detach==='comp')c.open=true;host.append(b,c);
@@ -126,5 +144,5 @@
     }
 
   }
-  return {sanitizeBleed,sanitizeComp,prepare,curveFor,segment,recommend,profile,mount};
+  return {sanitizeBleed,sanitizeComp,compPreset,prepare,curveFor,segment,recommend,profile,mount};
 });
