@@ -125,7 +125,9 @@ async function run(mixFirst,quick=false){
 }
 const playLabels={before:'Antes',mix:'Só a mixagem',master:'Depois'};
 function paint(){get('bandPlay').textContent=source?'■ Pausar':'▶ Ouvir '+playLabels[pick].toLowerCase();get('bandCompare').value=pick;}
+window.addEventListener('aps:mic-play',()=>stop(true));
 async function play(){
+ window.dispatchEvent(new Event('aps:band-play'));
  const take=state,choice=pick,id=++clickId;if(!take)return;bridge.stop();ctx=ctx||new AudioContext();await ctx.resume();if(state!==take||clickId!==id||pick!==choice)return;
  const b=take[choice];if(!b)return;
  if(pos>=b.duration-.01)pos=0;
