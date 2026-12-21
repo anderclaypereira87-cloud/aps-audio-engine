@@ -2,7 +2,7 @@
  'use strict';
  const host=document.getElementById('apsBandFinalize');if(!host)return;
  const section=document.createElement('details');section.className='aps-dyn';section.id='apsFullMix';
- section.innerHTML='<summary>Mix integral em blocos · WAV (teste)</summary><p class="sub">Exporte as pistas com o mesmo início, a mesma taxa e os volumes já escolhidos. Esta versão soma as pistas e protege contra estouro de pico; não aplica a mixagem guiada nem faz masterização. Os arquivos ficam no aparelho.</p><label>Pistas WAV completas <input id="fullMixFiles" type="file" accept=".wav,audio/wav,audio/x-wav" multiple></label><div class="aps-dyn-actions"><button id="fullMixRun" type="button" class="mini primary">Gerar mix da música inteira</button><button id="fullMixCancel" type="button" class="mini" hidden>Cancelar</button><a id="fullMixDownload" class="mini" download="APS-Mix-Integral.wav" hidden>Baixar WAV integral</a><button id="fullMixDiscard" type="button" class="mini" hidden>Liberar espaço do teste</button></div><progress id="fullMixProgress" max="100" value="0" hidden></progress><p id="fullMixStatus" class="sub" role="status">Use WAV PCM de 16 ou 24 bits, com até 10 minutos.</p>';
+ section.innerHTML='<summary>Mix integral em blocos (teste)</summary><p class="sub">Exporte as pistas com o mesmo início, a mesma taxa e os volumes já escolhidos. Esta versão soma as pistas e protege contra estouro de pico; não aplica a mixagem guiada nem faz masterização. Os arquivos ficam no aparelho.</p><label>Pistas WAV ou M4A completas <input id="fullMixFiles" type="file" accept=".wav,.m4a,audio/wav,audio/x-wav,audio/mp4" multiple></label><div class="aps-dyn-actions"><button id="fullMixRun" type="button" class="mini primary">Gerar mix da música inteira</button><button id="fullMixCancel" type="button" class="mini" hidden>Cancelar</button><a id="fullMixDownload" class="mini" download="APS-Mix-Integral.wav" hidden>Baixar WAV integral</a><button id="fullMixDiscard" type="button" class="mini" hidden>Liberar espaço do teste</button></div><progress id="fullMixProgress" max="100" value="0" hidden></progress><p id="fullMixStatus" class="sub" role="status">Use WAV PCM de 16 ou 24 bits ou M4A com AAC, com até 10 minutos.</p>';
  (document.getElementById('apsExcerpt')||host).insertAdjacentElement('afterend',section);
  const q=id=>section.querySelector('#fullMix'+id),files=q('Files'),status=q('Status'),bar=q('Progress'),run=q('Run'),cancel=q('Cancel'),download=q('Download'),discard=q('Discard');
  let worker,url;
@@ -22,11 +22,11 @@
   bar.hidden=true;status.textContent=m.message||'Não foi possível gerar a mix.';
  }
  run.onclick=()=>{
-  if(files.files.length<2||files.files.length>16){status.textContent='Escolha entre 2 e 16 arquivos WAV.';return;}
+  if(files.files.length<2||files.files.length>16){status.textContent='Escolha entre 2 e 16 arquivos WAV ou M4A.';return;}
   if(typeof Worker!=='function'){status.textContent='Este navegador não oferece processamento em segundo plano para a mix integral.';return;}
   try{
    if(!worker){
-    worker=new Worker('./aps-wav-block-worker.mjs?v=1',{type:'module'});
+    worker=new Worker('./aps-wav-block-worker.mjs?v=aac1',{type:'module'});
     worker.onmessage=onMessage;
     worker.onerror=()=>{worker.terminate();worker=null;running(false);bar.hidden=true;status.textContent='O motor de mix integral não abriu neste navegador.';};
    }

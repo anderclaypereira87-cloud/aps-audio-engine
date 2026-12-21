@@ -14,18 +14,25 @@ function writeAll(handle,bytes,at){
 async function run(files){
  if(running)return;
  running=true;cancel=false;
- let dir,sink,outName,success=false;
+ let dir,sink,outName,success=false;const inputs=[];
  try{
-  if(!Array.isArray(files)||files.length<2||files.length>16||!files.every(f=>f instanceof File))throw Error('Escolha entre 2 e 16 pistas WAV.');
-  
-  const inputs=[];
+  if(!Array.isArray(files)||files.length<2||files.length>16||!files.every(f=>f instanceof File))throw Error('Escolha entre 2 e 16 pistas WAV ou M4A.');
   for(const file of files){
-   checkCancel();const p=await globalThis.APSBigAudio.probe(file);
-   try{checkInput(p,file.size);}catch(e){throw Error(file.name+': '+e.message);}
-   inputs.push({file,p});
+   checkCancel();
+   try{
+    const p=await globalThis.APSBigAudio.probe(file);
+    if(p.kind==='wav'&&!p.aiff){
+     checkInput(p,file.size);
+     inputs.push({rate:p.sr,frames:p.frames,open:()=>({read:(f,n)=>readWaveBlock(file,p,f,n),close:()=>{}}),close:()=>{}});
+    }else{
+     if(!/\.m4a$/i.test(file.name))throw Error('Este modo aceita WAV PCM ou M4A com áudio AAC.');
+     const {openAac}=await import('./aps-aac-blocks.mjs?v=1');
+     inputs.push(await openAac(file));
+    }
+   }catch(e){throw Error(file.name+': '+e.message);}
   }
-  const rate=inputs[0].p.sr,frames=Math.max(...inputs.map(x=>x.p.frames));
-  if(inputs.some(x=>x.p.sr!==rate))throw Error('Exporte todas as pistas WAV na mesma taxa antes de mixar.');
+  const rate=inputs[0].rate,frames=Math.max(...inputs.map(x=>x.frames));
+  if(inputs.some(x=>x.rate!==rate))throw Error('Exporte todas as pistas na mesma taxa antes de mixar.');
   if(frames>rate*limitSec)throw Error('Use até 10 minutos por sessão neste teste.');
   const bytes=frames*6+44;
   let preferDisk=!!navigator.storage?.getDirectory;
@@ -42,12 +49,14 @@ async function run(files){
   // This avoids reserving another song-sized file just to measure the peak.
   const setup=inputs.map(()=>({}));
   async function pass(visit){
-   const mixer=new BlockMixer(rate,setup);
-   for(let f=0;f<frames;f+=blockFrames){
-    checkCancel();const n=Math.min(blockFrames,frames-f);
-    const b=await Promise.all(inputs.map(({file,p})=>readWaveBlock(file,p,f,n)));
-    visit(mixer.mix(b,n),f);
-   }
+   const mixer=new BlockMixer(rate,setup), readers=inputs.map(t=>t.open());
+   try{
+    for(let f=0;f<frames;f+=blockFrames){
+     checkCancel();const n=Math.min(blockFrames,frames-f);
+     const b=await Promise.all(readers.map(r=>r.read(f,n)));
+     visit(mixer.mix(b,n),f);
+    }
+   }finally{await Promise.allSettled(readers.map(r=>r.close()));}
   }
   let peak=0;
   await pass((y,f)=>{
@@ -93,6 +102,7 @@ async function run(files){
  finally{
   try{sink?.close();}catch{}
   if(dir&&outName&&!success)await remove(dir,outName);
+  for(const input of inputs)input.close();
   running=false;
  }
 }
