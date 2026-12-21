@@ -5,7 +5,7 @@
 (function(root){'use strict';
 const B=root.APSMixBridge,$=id=>document.getElementById(id);if(!B)return;
 const PAL=['#d9af5b','#66c7b8','#e07a6a','#8fa8ff','#b58ee8','#7fd6a4','#f0a35e','#5fb7e0','#e58fb8','#c9d36a'];
-const st={pps:60,sx:0,sy:0,lh:76,snap:'beat',tool:'pointer',multi:false,sel:new Set(),undo:[],redo:[],extra:[],armed:null,dock:'mixer',dockOpen:true,clip:null};
+const st={pps:60,sx:0,sy:0,lh:76,snap:'beat',tool:'pointer',multi:false,sel:new Set(),undo:[],redo:[],extra:[],armed:null,dock:new URLSearchParams(location.search).get('modulo')==='mixagem'?'ia':'mixer',dockOpen:true,clip:null};
 const isTouch=matchMedia('(pointer:coarse)').matches;
 let cv,g,dpr=1,W=0,H=0,RH=26,HW=0,raf=0,dirtyDraw=true,headEl;
 // ---------- lanes ----------

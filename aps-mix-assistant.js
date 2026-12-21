@@ -163,26 +163,45 @@ const idle=()=>new Promise(r=>setTimeout(r,0));
 const BANDS=[31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000];
 function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]];}}
  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const ur=re[i+j],ui=im[i+j],k=i+j+len/2,vr=re[k]*cr-im[k]*ci,vi=re[k]*ci+im[k]*cr;re[i+j]=ur+vr;im[i+j]=ui+vi;re[k]=ur-vr;im[k]=ui-vi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t;}}}}
-// Mono decimado (rápido em celular fraco): até 30 s do trecho mais forte.
-function monoSegment(buf,maxSec=30){const sr=buf.sampleRate,ch=[...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i)),n=buf.length,len=Math.min(n,Math.floor(maxSec*sr));
- let best=0;if(n>len){const win=Math.floor(sr),cnt=Math.floor(n/win);let bestE=-1;const e=new Float32Array(cnt);for(let w=0;w<cnt;w++){let s=0;for(let i=w*win;i<(w+1)*win;i+=64){const v=ch[0][i];s+=v*v;}e[w]=s;}
-  const span=Math.floor(len/win);let run=0;for(let w=0;w<cnt;w++){run+=e[w];if(w>=span)run-=e[w-span];if(w>=span-1&&run>bestE){bestE=run;best=(w-span+1)*win;}}}
- const x=new Float32Array(len);for(const c of ch)for(let i=0;i<len;i++)x[i]+=c[best+i]/ch.length;return{x,sr,ch:ch.map(c=>c.subarray(best,best+len))};}
-async function analyze(buf){
- const {x,sr,ch}=monoSegment(buf);let pk=0,ss=0;for(const c of ch)for(let i=0;i<c.length;i++){const a=Math.abs(c[i]);if(a>pk)pk=a;}for(let i=0;i<x.length;i++)ss+=x[i]*x[i];
- const rms=Math.sqrt(ss/Math.max(1,x.length));
- const lufs=window.APSMaster?window.APSMaster.integratedLUFS(ch.length>1?[ch[0],ch[1]]:[ch[0]],sr):db(rms)-3;
- await idle();
- const N=2048,hop=Math.max(N,Math.floor(x.length/160)),win=new Float32Array(N).map((_,i)=>.5-.5*Math.cos(2*Math.PI*i/N)),pow=new Float64Array(N/2);let frames=0;
- for(let s=0;s+N<=x.length;s+=hop){const re=new Float64Array(N),im=new Float64Array(N);for(let i=0;i<N;i++)re[i]=x[s+i]*win[i];fft(re,im);for(let k=0;k<N/2;k++)pow[k]+=re[k]*re[k]+im[k]*im[k];frames++;if(frames%40===0)await idle();}
- const bands=BANDS.map((f,i)=>{const lo=f/Math.pow(2,1/6),hi=f*Math.pow(2,1/6);let s=0,c=0;for(let k=Math.max(1,Math.floor(lo*N/sr));k<=Math.min(N/2-1,Math.ceil(hi*N/sr));k++){s+=pow[k];c++;}return 10*Math.log10(s/Math.max(1,c*frames)+1e-20);});
+// Analyze distributed native-time windows; do not stitch unrelated sections for an FFT.
+async function analyze(buf,trim={}){
+ const sr=buf.sampleRate,from=clip(Math.floor((trim.start??0)*sr),0,buf.length),to=clip(Math.ceil((trim.end??buf.duration)*sr),from,buf.length);
+ const ch=Array.from({length:buf.numberOfChannels},(_,i)=>buf.getChannelData(i).subarray(from,to));
+ const S=window.APSSectionAnalysis;
+ const p=S.plan(ch,sr);
+ let pk=0,ss=0,samples=0,lufsPower=0,lufsTime=0,on=0,active=0;
+ // Read every sample for the plain sample peak, yielding once per channel.
+ for(const c of ch){for(let i=0;i<c.length;i++){const x=Math.abs(c[i]);if(x>pk)pk=x;if(i%1000000===999999)await idle();}}
+ const N=2048,win=new Float32Array(N).map((_,i)=>.5-.5*Math.cos(2*Math.PI*i/N)),pow=new Float64Array(N/2),re=new Float64Array(N),im=new Float64Array(N);
+ const sections=[];let frames=0;
+ for(const w of p.windows){
+  const len=w.end-w.start, seconds=len/sr;
+  const view=ch.map(c=>c.subarray(w.start,w.end));
+  const h=Math.max(1,Math.floor(sr*.01)),env=[];
+  let local=0,nLocal=0;
+  for(let j=0;j<len;j+=h){let e=0,n=0;for(let i=j;i<Math.min(j+h,len);i+=2)for(const c of view){e+=c[i]*c[i];n++;}
+   local+=e;nLocal+=n;env.push(Math.sqrt(e/Math.max(1,n)));}
+  ss+=local;samples+=nLocal;
+  const partDb=db(Math.sqrt(local/Math.max(1,nLocal)));
+  const lu=window.APSMaster?.integratedLUFS(view,sr);
+  if(Number.isFinite(lu)){lufsPower+=Math.pow(10,lu/10)*seconds;lufsTime+=seconds;}
+  sections.push({start:(from+w.start)/sr,end:(from+w.end)/sr,rmsDb:partDb,lufs:Number.isFinite(lu)?lu:null});
+  let mean=env.reduce((t,x)=>t+x,0)/Math.max(1,env.length);
+  for(let i=2;i<env.length;i++)if(env[i]-env[i-2]>mean*1.2&&env[i]>env[i-1]&&env[i]>=(env[i+1]||0))on++;
+  active+=seconds;
+  const hop=Math.max(N,Math.floor(len/Math.max(1,Math.floor(120/p.windows.length))));
+  for(const c of view){
+   for(let j=0;j<len;j+=hop){re.fill(0);im.fill(0);for(let i=0;i<Math.min(N,len-j);i++)re[i]=c[j+i]*win[i];
+    fft(re,im);for(let k=0;k<N/2;k++)pow[k]+=re[k]*re[k]+im[k]*im[k];frames++;if(frames%35===0)await idle();}
+  }
+  await idle();
+ }
+ const rms=Math.sqrt(ss/Math.max(1,samples));
+ const lufs=lufsTime?10*Math.log10(lufsPower/lufsTime):db(rms)-3;
+ const bands=BANDS.map(f=>{const lo=f/Math.pow(2,1/6),hi=f*Math.pow(2,1/6);let sum=0,c=0;for(let k=Math.max(1,Math.floor(lo*N/sr));k<=Math.min(N/2-1,Math.ceil(hi*N/sr));k++){sum+=pow[k];c++;}return 10*Math.log10(sum/Math.max(1,c*frames)+1e-20);});
  let num=0,den=0;for(let k=1;k<N/2;k++){num+=k*sr/N*pow[k];den+=pow[k];}const centroid=num/Math.max(1e-20,den);
- // ataques por segundo (envelope 10 ms)
- const h=Math.floor(sr*.01),env=[];for(let s=0;s+h<=x.length;s+=h){let e=0;for(let i=s;i<s+h;i+=2)e+=x[i]*x[i];env.push(Math.sqrt(e/(h/2)));}
- let on=0,mean=env.reduce((a,b)=>a+b,0)/Math.max(1,env.length);for(let i=2;i<env.length;i++)if(env[i]-env[i-2]>mean*1.2&&env[i]>env[i-1]&&env[i]>=(env[i+1]||0))on++;
- const ons=on/Math.max(.1,x.length/sr),crest=db(pk)-db(rms);
  const tot=bands.reduce((a,b)=>a+Math.pow(10,b/10),0),part=(a,b)=>bands.reduce((s,v,i)=>BANDS[i]>=a&&BANDS[i]<=b?s+Math.pow(10,v/10):s,0)/tot;
- return{peakDb:db(pk),rmsDb:db(rms),lufs,crest,centroid,ons,bands,low:part(30,160),mud:part(200,500),pres:part(2000,5000),sib:part(5000,10000),silent:pk<1e-4};
+ return{peakDb:db(pk),rmsDb:db(rms),lufs,crest:db(pk)-db(rms),centroid,ons:on/Math.max(.1,active),bands,low:part(30,160),mud:part(200,500),pres:part(2000,5000),sib:part(5000,10000),silent:pk<1e-4||!p.windows.length,sections,sampledSeconds:p.sampledSeconds,activity:p.activity,duration:(to-from)/sr};
 }
 // ---------- detecção de instrumento ----------
 const ROLES={voz:'🎤 Voz principal',coro:'🎙 Backing vocal',kick:'🥁 Bumbo',snare:'🥁 Caixa',tom:'🥁 Tons / surdo',room:'🎙 Sala / ambiência',hat:'🎩 Chimbal/pratos',drums:'🥁 Bateria',bass:'🎸 Baixo',guitar:'🎸 Guitarra',violao:'🪕 Violão',keys:'🎹 Teclado/Piano',sanfona:'🪗 Sanfona',horn:'🎺 Metais/sopros',strings:'🎻 Cordas',perc:'🪘 Percussão',other:'🎼 Outros'};
@@ -229,15 +248,15 @@ const mixer=$('apsBandMixer');mixer.parentNode.insertBefore(panel,mixer.nextSibl
 const say=(t,k)=>{const e=$('apsAIStatus');e.textContent=t;e.dataset.kind=k||'';};
 function fmt(v,d=1){return Number.isFinite(v)?v.toFixed(d):'—';}
 function drawTracks(){const root=$('apsAITracks');root.replaceChildren();for(const t of B().all()){const a=info.get(t.id);if(!a)continue;const d=document.createElement('div');d.className='aps-ai-card';
- d.innerHTML=`<strong>${ROLES[a.role]||a.role}</strong><small>${t.name.replace(/</g,'&lt;')} · reconhecido pelo ${a.how}</small><span>LUFS <b>${fmt(a.lufs)}</b></span><span>Pico <b>${fmt(a.peakDb)} dB</b></span><span>Crista <b>${fmt(a.crest)} dB</b></span><span>Brilho <b>${Math.round(a.centroid)} Hz</b></span>`;
- const sel=document.createElement('select');sel.setAttribute('aria-label','Instrumento de '+t.name);for(const[k,v]of Object.entries(ROLES))sel.add(new Option(v,k));sel.value=a.role;sel.onchange=()=>{a.role=sel.value;a.how='você';t.mixRole=sel.value;B().dirty?.();drawTracks();};d.append(sel);root.append(d);}}
+ d.innerHTML=`<strong>${ROLES[a.role]||a.role}</strong><small>${t.name.replace(/</g,'&lt;')} · reconhecido pelo ${a.how}</small><span>LUFS est. <b>${fmt(a.lufs)}</b></span><span>Pico <b>${fmt(a.peakDb)} dB</b></span><span>Crista <b>${fmt(a.crest)} dB</b></span><span>Brilho <b>${Math.round(a.centroid)} Hz</b></span>`;
+ const sel=document.createElement('select');sel.setAttribute('aria-label','Instrumento de '+t.name);for(const[k,v]of Object.entries(ROLES))sel.add(new Option(v,k));sel.value=a.role;sel.onchange=()=>{a.role=sel.value;a.how='você';t.mixRole=sel.value;B().dirty?.();drawTracks();};d.append(sel);const evidence=document.createElement('details'),head=document.createElement('summary'),rows=document.createElement('ul');head.textContent=a.sections.length+(a.sections.length===1?' trecho · ':' trechos · ')+fmt(a.sampledSeconds,0)+' s analisados';evidence.append(head,rows);for(const w of a.sections){const li=document.createElement('li'),stamp=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0');li.textContent=stamp(w.start)+'–'+stamp(w.end)+' · '+fmt(w.rmsDb)+' dBFS RMS';rows.append(li);}d.append(evidence);root.append(d);}}
 async function analyzeAll(){const list=B().all();if(!list.length)throw Error('Não há pistas. Importe suas pistas ou toque em Demonstração.');
- for(let i=0;i<list.length;i++){const t=list[i];say('Analisando '+(i+1)+'/'+list.length+': '+t.name+'…');await idle();if(info.has(t.id)&&info.get(t.id).buf===t.buf)continue;const a=await analyze(t.buf);Object.assign(a,Object.hasOwn(ROLES,t.mixRole)?{role:t.mixRole,how:'você',conf:1}:detect(t.name,a),{buf:t.buf});info.set(t.id,a);}
+ for(let i=0;i<list.length;i++){const t=list[i];say('Analisando '+(i+1)+'/'+list.length+': '+t.name+'…');await idle();const start=t.trimIn||0,end=t.trimOut??t.buf.duration;const cache=info.get(t.id);if(cache?.buf===t.buf&&cache.trimStart===start&&cache.trimEnd===end)continue;const a=await analyze(t.buf,{start,end});a.trimStart=start;a.trimEnd=end;Object.assign(a,Object.hasOwn(ROLES,t.mixRole)?{role:t.mixRole,how:'você',conf:1}:detect(t.name,a),{buf:t.buf});info.set(t.id,a);}
  for(const id of [...info.keys()])if(!list.some(t=>t.id===id))info.delete(id);
- drawTracks();say('Análise pronta: '+list.length+' pistas reconhecidas. Corrija o instrumento se precisar e toque em ✨ Mixagem IA.','ok');}
+ drawTracks();say('Análise pronta: '+list.length+' pistas analisadas em trechos da sessão. Confira o tipo de instrumento e toque em ✨ Mixagem IA.','ok');}
 // ---------- mascaramento ----------
 const ZONES=[{name:'graves',lo:40,hi:120},{name:'grave-médio (embolado)',lo:160,hi:400},{name:'médios',lo:500,hi:1600},{name:'presença',lo:2000,hi:5000}];
-function conflicts(list){const out=[];for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const A=info.get(list[i].id),C=info.get(list[j].id);if(!A||!C||A.silent||C.silent)continue;
+function conflicts(list){const out=[];for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const A=info.get(list[i].id),C=info.get(list[j].id);if(!A||!C||A.silent||C.silent)continue;const overlap=window.APSSectionAnalysis.overlapSeconds(A.activity,list[i].start||0,C.activity,list[j].start||0);if(overlap<.45)continue;
  for(const z of ZONES){const idx=BANDS.map((f,k)=>f>=z.lo&&f<=z.hi?k:-1).filter(k=>k>=0);
   const rel=a=>Math.max(...idx.map(k=>a.bands[k]))-Math.max(...a.bands);
   const ra=rel(A),rc=rel(C);if(ra>-6&&rc>-6){let peakK=idx[0],best=-1e9;for(const k of idx){const s=Math.min(A.bands[k]-Math.max(...A.bands),C.bands[k]-Math.max(...C.bands));if(s>best){best=s;peakK=k;}}
@@ -256,7 +275,8 @@ function duckCurve(kickT,depthDb,total){const R=100,buf=kickT.buf,sr=buf.sampleR
  for(let k=1;k<env.length;k++)if(env[k]>thr&&env[k]>env[k-1]*1.6){hits++;for(let r=0;r<=relN;r++){const idx=off+k+r;if(idx>=n)break;const g=depth+(1-depth)*(r/relN);curve[idx]=Math.min(curve[idx],g);}}
  return{curve:curve.map(v=>+v.toFixed(3)),rate:R,hits};}
 // ---------- a mixagem ----------
-async function aiMix(){const list=B().all();await analyzeAll();const G=GENRES[$('apsAIGenre').value]||GENRES.pop,opt=id=>$(id).checked;
+async function aiMix(intent=null){const list=B().all();await analyzeAll();const base=GENRES[$('apsAIGenre').value]||GENRES.pop,opt=id=>$(id).checked;
+ const G=intent?{...base,comp:clip(base.comp*(intent.comp||1),.65,1.45),width:clip(base.width*(intent.width||1),.65,1.3),bright:clip(base.bright+(intent.bright||0),-2,4),rev:clip(base.rev*(intent.space||1),0,28),del:clip(base.del*(intent.space||1),0,18),duck:clip(Math.round(base.duck*(intent.duck||1)),0,6)}:base;
  let s0;log=[];const add=(icon,txt)=>log.push(icon+' '+txt);
  const dyn=window.APSChannelDynamics, proposed=[];
  if(opt('apsAIOptBleed')&&dyn){
