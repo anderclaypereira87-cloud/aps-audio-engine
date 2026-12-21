@@ -1,0 +1,104 @@
+import './aps-audio-big.js?v=excerpt1';
+import {BlockMixer} from './aps-block-mixer.mjs?v=1';
+import {wavHeader,pcm24,checkInput,readWaveBlock} from './aps-wav-blocks.mjs?v=1';
+
+const blockFrames=16384, limitSec=600, blobLimit=96*1048576, gainLimit=10**(-2/20);
+let running=false,cancel=false, result=null;
+const tell=(kind,extra={})=>postMessage({kind,...extra});
+const remove=async(dir,name)=>{try{await dir.removeEntry(name);}catch{}};
+const checkCancel=()=>{if(cancel)throw new DOMException('Mix cancelada.','AbortError');};
+const label=async(handle)=>{const file=await handle.getFile();return new File([file],'APS-Mix-Integral.wav',{type:'audio/wav',lastModified:file.lastModified});};
+function writeAll(handle,bytes,at){
+ let pos=0;while(pos<bytes.byteLength){const n=handle.write(bytes.subarray(pos),{at:at+pos});if(!n)throw Error('O navegador não conseguiu gravar a mix no aparelho.');pos+=n;}
+}
+async function run(files){
+ if(running)return;
+ running=true;cancel=false;
+ let dir,sink,outName,success=false;
+ try{
+  if(!Array.isArray(files)||files.length<2||files.length>16||!files.every(f=>f instanceof File))throw Error('Escolha entre 2 e 16 pistas WAV.');
+  
+  const inputs=[];
+  for(const file of files){
+   checkCancel();const p=await globalThis.APSBigAudio.probe(file);
+   try{checkInput(p,file.size);}catch(e){throw Error(file.name+': '+e.message);}
+   inputs.push({file,p});
+  }
+  const rate=inputs[0].p.sr,frames=Math.max(...inputs.map(x=>x.p.frames));
+  if(inputs.some(x=>x.p.sr!==rate))throw Error('Exporte todas as pistas WAV na mesma taxa antes de mixar.');
+  if(frames>rate*limitSec)throw Error('Use até 10 minutos por sessão neste teste.');
+  const bytes=frames*6+44;
+  let preferDisk=!!navigator.storage?.getDirectory;
+  try{
+   const storage=await navigator.storage?.estimate?.();
+   if(storage&&Number.isFinite(storage.quota)&&Number.isFinite(storage.usage)&&storage.quota-storage.usage<bytes+8*1048576)preferDisk=false;
+   if(preferDisk){
+    const root=await navigator.storage.getDirectory();dir=await root.getDirectoryHandle('aps-integral-temp',{create:true});
+   }
+  }catch{preferDisk=false;}
+  if(result){await remove(result.dir,result.name);result=null;}
+  if(!preferDisk&&bytes>blobLimit)throw Error('Não há espaço para gerar esse WAV. Use um navegador com mais armazenamento ou um trecho menor.');
+  // Read the source twice, keeping one continuous DSP state in each pass.
+  // This avoids reserving another song-sized file just to measure the peak.
+  const setup=inputs.map(()=>({}));
+  async function pass(visit){
+   const mixer=new BlockMixer(rate,setup);
+   for(let f=0;f<frames;f+=blockFrames){
+    checkCancel();const n=Math.min(blockFrames,frames-f);
+    const b=await Promise.all(inputs.map(({file,p})=>readWaveBlock(file,p,f,n)));
+    visit(mixer.mix(b,n),f);
+   }
+  }
+  let peak=0;
+  await pass((y,f)=>{
+   for(const v of y){if(!Number.isFinite(v))throw Error('A mix contém amostras inválidas.');peak=Math.max(peak,Math.abs(v));}
+   if(f===0||f/blockFrames%24===0)tell('progress',{percent:Math.round(f/frames*50),stage:'Conferindo o pico da faixa inteira'});
+  });
+  checkCancel();
+  // One sample-peak attenuation for the entire song, never per block.
+  const gain=peak?Math.min(1,gainLimit/peak):1;
+  const header=wavHeader(frames,rate);
+  let file,temporaryInRam=false;
+  async function encode(write){
+   await pass((y,f)=>{
+    write(pcm24(y,gain),44+f*6);
+    if(f===0||f/blockFrames%24===0)tell('progress',{percent:50+Math.round(f/frames*49),stage:'Gerando o WAV de 24 bits'});
+   });
+  }
+  if(preferDisk)try{
+   outName=crypto.randomUUID()+'.wav';
+   const dest=await dir.getFileHandle(outName,{create:true});
+   sink=await dest.createSyncAccessHandle();writeAll(sink,header,0);
+   await encode((chunk,at)=>writeAll(sink,chunk,at));
+   sink.flush();sink.close();sink=null;
+   file=await label(dest);
+   result={dir,name:outName};
+  }catch(e){
+   try{sink?.close();}catch{}sink=null;
+   if(outName)await remove(dir,outName);
+   outName=null;
+   if(e.name==='AbortError'||!(/quota|no space|armazenamento|createSyncAccessHandle/i.test(e.message)||e.name==='QuotaExceededError'))throw e;
+   if(bytes>blobLimit)throw Error('O navegador ficou sem espaço para o WAV integral. Use um trecho menor ou libere espaço.');
+  }
+  if(!file){
+   temporaryInRam=true;
+   tell('progress',{percent:50,stage:'Gerando só a saída WAV em memória temporária'});
+   const parts=[header];await encode(chunk=>parts.push(chunk));
+   file=new File(parts,'APS-Mix-Integral.wav',{type:'audio/wav'});
+  }
+  if(file.size!==bytes)throw Error('O tamanho do WAV final não bateu.');
+  success=true;
+  tell('ready',{file,tracks:inputs.length,seconds:frames/rate,gainDb:20*Math.log10(gain),temporaryInRam});
+ }catch(e){tell('error',{message:e.message,cancelled:e.name==='AbortError'});}
+ finally{
+  try{sink?.close();}catch{}
+  if(dir&&outName&&!success)await remove(dir,outName);
+  running=false;
+ }
+}
+self.onmessage=e=>{
+ const {kind,files}=e.data||{};
+ if(kind==='render')void run(files);
+ if(kind==='cancel')cancel=true;
+ if(kind==='discard'&&!running&&result){const old=result;result=null;void remove(old.dir,old.name);}
+};
