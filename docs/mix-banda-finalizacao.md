@@ -1,0 +1,8 @@
+# Finalizar banda — Estúdio APS
+1. Importe WAVs alinhados desde o início da sessão. Na Mesa de Mixagem, confira o instrumento detectado por pista; o tipo ajustado manualmente é salvo no projeto.
+2. Em **Pista → Limpeza de vazamento**, escolha o tipo de captação e analise a pista, ou regule a redução máxima e os tempos. Há um bypass por pista e o original nunca é regravado. A sugestão de sessão só abrange bumbo, caixa e tons identificados com segurança pelo nome; sala e overheads não são tratados automaticamente.
+3. O **Compressor de canal** permite ajustar limiar, razão, ataque, soltura, joelho e ganho de compensação. Quando ativado, substitui o compressor automático dessa pista. EQ, efeitos e compressor de master continuam acessíveis separadamente.
+4. Em **Finalizar banda**, escolha estilo, alvo, teto e, se quiser, uma referência. Gere uma proposta de mix e master ou masterize a mix feita à mão. Compare o som antes/depois da master no mesmo volume e exporte mix ou master em WAV estéreo de 24 bits. O valor de pico é estimado, não certificado. A comparação não reduz o volume dos arquivos exportados.
+5. Para mudar o som deliberadamente, use o Drum Sampler (revise os ataques), o AmpS (Baixo) ou importe um take já alinhado no editor da pista. O take alternativo entra em outra pista e deixa a original no mudo. Pistas com a mesma duração ainda precisam ter sido exportadas a partir do mesmo ponto.
+   
+A limpeza é expansão descendente por amplitude com detector filtrado, não separação neural; ela reduz vazamento entre notas, não recupera fontes sobrepostas. Compare antes de exportar. Os testes usam áudio sintético; sessões reais e aparelhos de baixa memória ainda precisam de validação.
