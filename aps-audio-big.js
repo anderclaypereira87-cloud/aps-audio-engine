@@ -75,5 +75,19 @@ async function bufferToMp3(buf,{maxSec=480,maxBytes=9.5*1024*1024,startSec=0,onP
   for(let i=a;i<z;i+=S){const l=i16(L.subarray(i,Math.min(z,i+S)),1),out=R?enc.encodeBuffer(l,i16(R.subarray(i,Math.min(z,i+S)),1)):enc.encodeBuffer(l);if(out.length)parts.push(new Uint8Array(out));if(((i-a)/S)%50===0){onProgress?.((i-a)/Math.max(1,z-a));await new Promise(r=>setTimeout(r,0));}}
   const tail=enc.flush();if(tail.length)parts.push(new Uint8Array(tail));const blob=new Blob(parts,{type:'audio/mpeg'});return{blob,kbps,sr,ch,totalSec:total,usedSec:use,startSec,trimmed,bytes:blob.size};}
 async function info(file){try{const p=await probe(file);if(p.kind==='wav')return{kind:'wav',duration:p.duration,sr:p.sr,ch:p.ch,bits:p.bits};}catch{}return{kind:'other'};}
-root.APSBigAudio={probe,info,monoForAnalysis,toMp3,bufferToMp3,MAX_FILE};
+async function pcmExcerpt(file,p,range,audio){
+ if(p.kind!=='wav'||![1,2].includes(p.ch)||![8,16,24,32].includes(p.bits)||
+    (p.float&&p.bits!==32)||p.align!==p.ch*p.bits/8||
+    p.start+(range.from+range.available)*p.align>file.size)throw Error('Cabeçalho PCM inválido.');
+ const out=audio.createBuffer(p.ch,range.length,p.sr), ch=Array.from({length:p.ch},(_,i)=>out.getChannelData(i));
+ // Read only bytes for the chosen excerpt, in bounded blocks.
+ const per=Math.floor(CHUNK/p.align);
+ for(let o=0;o<range.available;o+=per){
+  const n=Math.min(per,range.available-o), offset=p.start+(range.from+o)*p.align;
+  const ab=await file.slice(offset,offset+n*p.align).arrayBuffer();
+  decodeBlock(ab,p,n,ch,o);
+ }
+ return out;
+}
+root.APSBigAudio={probe,info,monoForAnalysis,toMp3,bufferToMp3,pcmExcerpt,MAX_FILE};
 })(typeof window!=='undefined'?window:globalThis);

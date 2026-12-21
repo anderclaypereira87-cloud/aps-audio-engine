@@ -287,6 +287,56 @@ function apsSetImporting(value){
  window.dispatchEvent(new CustomEvent('aps:import-state',{detail:{active:value}}));
 }
 async function importFiles(files){if(!guard()||!files.length)return;stopPlayback(true);busy=true;apsSetImporting(true);try{for(const f of files){if(tracks.length>=64)throw Error('Limite de 64 regiões/pistas atingido.');if(f.size>MAX_VIDEO_BYTES)throw Error('Arquivo acima de 768 MB: '+f.name); say('Abrindo '+f.name+'…');const isVideo=f.type.startsWith('video/')||/\.(mp4|mov|webm|mkv|avi|m4v|3gp|wmv)$/i.test(f.name);if(isVideo){if(videoFile&&!await confirmAction('Substituir vídeo?','O vídeo atual será substituído. As pistas de áudio serão mantidas.'))continue;await setVideo(f);}try{if(isVideo&&f.size>96*1048576){say('Vídeo carregado. Para evitar sobrecarga no celular, a extração automática de áudio de vídeos acima de 96 MB está desativada; importe uma pista de áudio separada.');continue;}const audio=await initAudio().decodeAudioData(await f.arrayBuffer());addTrack(f.name.replace(/\.[^.]+$/,''),audio,D.infer(f.name),isVideo?{start:Math.max(0,videoOffset),trimIn:Math.max(0,-videoOffset)}:{});}catch(e){if(isVideo){say('Vídeo pronto para sincronizar. O navegador não extraiu o áudio; importe o áudio à parte ou use o motor do pacote.',true);}else throw e;}}}finally{busy=false;$('file').value='';apsSetImporting(false);}}
+function apsAudioDuration(file){
+ return new Promise((resolve,reject)=>{
+  const media=document.createElement('audio'),url=URL.createObjectURL(file);
+  const finish=(error,value)=>{clearTimeout(timer);media.onloadedmetadata=media.onerror=null;media.removeAttribute('src');media.load();URL.revokeObjectURL(url);error?reject(error):resolve(value);};
+  const error=()=>Error('Não consegui ler a duração de '+file.name+'. Exporte como WAV para importar um trecho.');
+  const timer=setTimeout(()=>finish(error()),10000);
+  media.preload='metadata';media.onloadedmetadata=()=>Number.isFinite(media.duration)&&media.duration>0?finish(null,media.duration):finish(error());media.onerror=()=>finish(error());media.src=url;
+ });
+}
+async function apsImportExcerpt(files,start,duration,onProgress){
+ if(!guard())throw Error('Aguarde o processamento da sessão.');
+ if(!files.length||files.length>64-tracks.length)throw Error('Não há espaço para esse número de pistas na sessão.');
+ if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<1||duration>180)throw Error('Use um início válido e um trecho de 1 a 180 segundos.');
+ const big=window.APSBigAudio,core=window.APSExcerptCore;if(!big||!core)throw Error('O leitor de trechos não carregou.');
+ if(files.some(f=>f.type.startsWith('video/')||/\.(mp4|mov|webm|mkv|avi|m4v|3gp|wmv)$/i.test(f.name)))throw Error('Selecione arquivos de áudio, não vídeos.');
+ stopPlayback(false);busy=true;apsSetImporting(true);
+ try{
+  const audio=initAudio(),items=[];
+  for(const f of files){
+   if(!f.size||f.size>MAX_VIDEO_BYTES)throw Error('Arquivo vazio ou grande demais: '+f.name);
+   const p=await big.probe(f);
+   const seconds=p.kind==='wav'?p.duration:await apsAudioDuration(f);
+   if(p.kind!=='wav'&&seconds>600)throw Error('Para áudio comprimido com mais de 10 minutos, converta para WAV e importe o trecho.');
+   const rate=p.kind==='wav'?p.sr:audio.sampleRate,channels=p.kind==='wav'?p.ch:2;
+   const range=core.bounds(start,duration,rate,p.kind==='wav'?p.frames:Math.round(seconds*rate));
+   items.push({f,p,range,rate,channels,compressed:p.kind!=='wav',sourceSeconds:seconds});
+  }
+  const available=MAX_BYTES-memoryBytes();
+  const plan=core.budget(items,duration,available);
+  if(!plan.ok)throw Error(plan.maxSeconds>=1?'O trecho não cabe na memória estimada. Tente até '+plan.maxSeconds+' s, ou importe menos pistas.':'Não há memória estimada para decodificar as pistas. Feche outras pistas ou use WAV para ler só o trecho.');
+  const staged=[];
+  for(const item of items){
+   const {f,p,range}=item;onProgress?.('Lendo pista '+(staged.length+1)+' de '+items.length+': '+f.name);
+   let buffer;
+   if(p.kind==='wav')buffer=await big.pcmExcerpt(f,p,range,audio);
+   else {
+    const decoded=await audio.decodeAudioData(await f.arrayBuffer());
+    const r=core.bounds(start,duration,decoded.sampleRate,decoded.length);
+    if(decoded.numberOfChannels>2)throw Error('Exporte '+f.name+' em mono ou estéreo.');
+    buffer=audio.createBuffer(decoded.numberOfChannels,r.length,decoded.sampleRate);
+    for(let c=0;c<buffer.numberOfChannels;c++)buffer.copyToChannel(decoded.getChannelData(c).subarray(r.from,r.from+r.available),c);
+   }
+   const name=f.name.replace(/\.[^.]+$/,'').replace(/_mixed$/i,'')+' · trecho',hint=core.stemHint(f.name),type=hint?.[0]||D.infer(name);
+   staged.push(validTrack({name,type,...D.preset(type),mixRole:hint?.[1],start:0},buffer));
+  }
+  tracks=tracks.concat(staged);selected=staged.at(-1).id;notes=[];notesTrack=null;
+  change();updateDuration();redraw();selectUI();
+  return {count:staged.length,bytes:staged.reduce((sum,t)=>sum+t.buf.length*t.buf.numberOfChannels*4,0)};
+ }finally{busy=false;apsSetImporting(false);}
+}
 function makeDemo(kind,len=12,tempo=bpm()){const a=initAudio(),rate=22050,n=Math.ceil(len*rate),data=new Float32Array(n),beat=60/tempo;let seed=731;const noise=()=>{seed=(Math.imul(1664525,seed)+1013904223)|0;return (seed>>>0)/2147483648-1;};const put=(start,duration,fn,amp)=>{const at=Math.floor(start*rate),samples=Math.min(n-at,Math.floor(duration*rate));for(let j=0;j<samples;j++){const x=j/rate;data[at+j]+=fn(x,duration)*amp;}};if(kind==='bass'||kind==='custom'||kind==='piano'||kind==='acordeon'){const seq=[55,82.4069,98,73.416,55,110,98,82.4069,65.406,98,110,82.4069,73.416,98,82.4069,55];for(let i=0;i<len/beat*2;i++){const h=seq[i%seq.length]*(kind==='bass'?1:kind==='custom'?1.5:4);put(i*beat*.5,beat*.45,(t,d)=>{const env=Math.min(1,t/.012)*Math.exp(-t*(kind==='acordeon'?1:4))*Math.min(1,(d-t)/.03);return (Math.sin(2*Math.PI*h*t)+.18*Math.sin(2*Math.PI*2*h*t)+.06*Math.sin(2*Math.PI*3*h*t))*env;},.32);}}else for(let i=0;i<len/beat*2;i++){const t=i*beat*.5;if(kind==='kick'&&i%2===0)put(t,.38,x=>Math.sin(2*Math.PI*(52*x+105*(1-Math.exp(-x*22))/22))*Math.exp(-x*15),.7);if(kind==='snare'&&i%4===2)put(t,.25,x=>(noise()*.8+Math.sin(2*Math.PI*180*x)*.3)*Math.exp(-x*23),.45);if(kind==='hat')put(t,.07,x=>noise()*Math.exp(-x*65),.16);if(kind==='shaker')put(t,.1,x=>noise()*Math.sin(Math.PI*x/.1)*Math.exp(-x*18),.16);if(kind==='conga'&&i%2===0)put(t,.25,x=>(Math.sin(2*Math.PI*195*x)+.3*Math.sin(2*Math.PI*302*x))*Math.exp(-x*18),.4);if(kind==='tom'&&i%4===3)put(t,.3,x=>Math.sin(2*Math.PI*(95*x+25*(1-Math.exp(-x*15))/15))*Math.exp(-x*16),.5);}const out=a.createBuffer(1,n,rate);out.copyToChannel(data,0);return out;}
 async function loadDemo(){if(!guard())return;if(tracks.length&& !await confirmAction('Carregar demonstração?','As pistas atuais serão substituídas. Salve seu projeto primeiro se quiser manter esta sessão.'))return;stopPlayback(true);tracks=[];if(videoFile)removeVideo();for(const[name,type]of [['Baixo · demonstração','bass'],['Bumbo','kick'],['Caixa','snare'],['Chimbal','hat']])addTrack(name,makeDemo(type),type);selected=tracks[0].id;redraw();selectUI();say('Demonstração pronta. Toque em Reproduzir e ajuste os instrumentos.');}
 async function listDevices(){if(!navigator.mediaDevices?.enumerateDevices)throw Error('As entradas de áudio não estão disponíveis neste visualizador. Abra no Chrome.');const list=await navigator.mediaDevices.enumerateDevices(),select=$('micDevice'),value=select.value;select.replaceChildren(new Option('Padrão do aparelho',''));for(const d of list.filter(x=>x.kind==='audioinput'))select.add(new Option(d.label||'Entrada '+select.length,d.deviceId));select.value=value||'';}
@@ -715,6 +765,7 @@ function apsAutosave(){if(apsAutoTimer)clearInterval(apsAutoTimer);apsAutoTimer=
 window.APSProject={build:apsBuildAps,save:apsSaveToProjects,open:apsOpenFromProjects,id:()=>apsProjectId,dirty:()=>dirty};
 window.addEventListener('load',()=>{$('apsSaveProjects')?.addEventListener('click',()=>apsSaveToProjects().catch(report));apsAutosave();if(apsProjectId)apsOpenFromProjects(apsProjectId).then(()=>{if(new URLSearchParams(location.search).get('baixar')==='1'){say('Preparando a música completa (todas as pistas + AmpS (Baixo))… o download começa sozinho.');setTimeout(()=>{$('export')?.click();const u=new URL(location.href);u.searchParams.delete('baixar');history.replaceState(null,'',u);},4000);}}).catch(e=>{say(e.message);apsProjectId=null;});});
 window.APSMixBridge={
+ importExcerpt:apsImportExcerpt,
  setPolarity:(id,value)=>{if(!guard())return false;const t=tracks.find(t=>t.id===id);if(!t)return false;t.polarityInverted=value===true;change();restart();redraw();selectUI();return true;},
  // Recognition labels are saved but cannot invalidate an in-flight audio render.
  commitMetadata:()=>{markDirty();redraw();},
@@ -868,5 +919,5 @@ initBassIRCatalog();
 </script>
 
 <script>if(new URLSearchParams(location.search).has("importDrum")){const e=document.getElementById("apsDrumNotice");if(e){e.hidden=false;document.body.appendChild(e);}}document.getElementById("apsDrumReceive")?.addEventListener("click",()=>window.dispatchEvent(new CustomEvent("aps:receive-drum-track")));</script>
-<script src="./drive-config.js?v=230" defer></script><script src="./aps-plans.js?v=3952" defer></script><script src="./aps-pay.js?v=395" defer></script><script src="./aps-projects.js?v=230" defer></script><script src="./aps-section-analysis.js?v=1" defer></script><script src="./aps-mix-assistant.js?v=sections1" defer></script><script src="./aps-apply-play.js?v=1" defer></script><script src="./aps-elastic-quant-ui.js?v=3" defer></script><script src="./aps-elastic-tune-ui.js?v=2" defer></script><script src="./aps-quant-rhythm.js?v=1" defer></script><script src="./aps-quant-multitrack.js?v=1" defer></script><script src="./aps-quant-daw.js?v=3" defer></script><script src="./aps-vocal.js?v=251" defer></script><script src="./aps-clean.js?v=250" defer></script><script src="./aps-share.js?v=270" defer></script><script src="./aps-score.js?v=280" defer></script><script src="./aps-chords.js?v=290" defer></script><script src="./aps-loops.js?v=300" defer></script><script src="./aps-instrument.js?v=330" defer></script><script src="./aps-recognize.js?v=align1" defer></script><script src="./aps-daw-pro.js?v=tone1" defer></script><script src="./aps-lib.js?v=392" defer></script><script src="./aps-daw-plus.js?v=392" defer></script><script src="./aps-master.js?v=280" defer></script><script src="./aps-band-finalize-core.js?v=1" defer></script><script src="./aps-band-finalize.js?v=mic1" defer></script><script src="./aps-mic-polarity.js?v=1" defer></script><script src="./aps-mic-polarity-ui.js?v=1" defer></script><script src="./aps-studio-pro.js" defer></script><script type="module" src="./aps-estilos.js?v=370"></script><script src="./aps-ia-comandos.js?v=363" defer></script><script src="./aps-transcribe.js?v=411" defer></script><script src="./aps-arranjo-acordes.js?v=432" defer></script><script src="./aps-audio-big.js?v=432" defer></script><script src="./aps-arranjo-daw.js?v=432" defer></script><script src="./aps-midi-daw.js?v=430" defer></script><script src="./aps-eq-grafico-core.js?v=362" defer></script><script src="./aps-eq-grafico.js?v=362" defer></script><script src="./aps-daw-io.js?v=align1" defer></script><script src="./aps-daw-video.js?v=1" defer></script></body>
+<script src="./drive-config.js?v=230" defer></script><script src="./aps-plans.js?v=3952" defer></script><script src="./aps-pay.js?v=395" defer></script><script src="./aps-projects.js?v=230" defer></script><script src="./aps-section-analysis.js?v=1" defer></script><script src="./aps-mix-assistant.js?v=sections1" defer></script><script src="./aps-apply-play.js?v=1" defer></script><script src="./aps-elastic-quant-ui.js?v=3" defer></script><script src="./aps-elastic-tune-ui.js?v=2" defer></script><script src="./aps-quant-rhythm.js?v=1" defer></script><script src="./aps-quant-multitrack.js?v=1" defer></script><script src="./aps-quant-daw.js?v=3" defer></script><script src="./aps-vocal.js?v=251" defer></script><script src="./aps-clean.js?v=250" defer></script><script src="./aps-share.js?v=270" defer></script><script src="./aps-score.js?v=280" defer></script><script src="./aps-chords.js?v=290" defer></script><script src="./aps-loops.js?v=300" defer></script><script src="./aps-instrument.js?v=330" defer></script><script src="./aps-recognize.js?v=align1" defer></script><script src="./aps-daw-pro.js?v=tone1" defer></script><script src="./aps-lib.js?v=392" defer></script><script src="./aps-daw-plus.js?v=392" defer></script><script src="./aps-master.js?v=280" defer></script><script src="./aps-band-finalize-core.js?v=1" defer></script><script src="./aps-band-finalize.js?v=mic1" defer></script><script src="./aps-mic-polarity.js?v=1" defer></script><script src="./aps-mic-polarity-ui.js?v=1" defer></script><script src="./aps-studio-pro.js" defer></script><script type="module" src="./aps-estilos.js?v=370"></script><script src="./aps-ia-comandos.js?v=363" defer></script><script src="./aps-transcribe.js?v=411" defer></script><script src="./aps-arranjo-acordes.js?v=432" defer></script><script src="./aps-audio-big.js?v=excerpt1" defer></script><script src="./aps-excerpt-core.js?v=1" defer></script><script src="./aps-excerpt-ui.js?v=1" defer></script><script src="./aps-arranjo-daw.js?v=432" defer></script><script src="./aps-midi-daw.js?v=430" defer></script><script src="./aps-eq-grafico-core.js?v=362" defer></script><script src="./aps-eq-grafico.js?v=362" defer></script><script src="./aps-daw-io.js?v=align1" defer></script><script src="./aps-daw-video.js?v=1" defer></script></body>
 </html>
