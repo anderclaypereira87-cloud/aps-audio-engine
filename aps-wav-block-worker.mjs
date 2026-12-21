@@ -1,6 +1,7 @@
 import './aps-audio-big.js?v=excerpt1';
 import {BlockMixer} from './aps-block-mixer.mjs?v=2';
 import {channelSettings} from './aps-full-mix-presets.mjs?v=1';
+import {StreamMeter,chooseLevel} from './aps-stream-master.mjs?v=1';
 import {wavHeader,pcm24,checkInput,readWaveBlock} from './aps-wav-blocks.mjs?v=1';
 
 const blockFrames=16384, limitSec=600, blobLimit=96*1048576, gainLimit=10**(-2/20);
@@ -60,14 +61,16 @@ async function run(files,options){
     }
    }finally{await Promise.allSettled(readers.map(r=>r.close()));}
   }
-  let peak=0;
+  let peak=0;const target=[-16,-14].includes(options?.target)?options.target:null,meter=target===null?null:new StreamMeter(rate);
   await pass((y,f)=>{
    for(const v of y){if(!Number.isFinite(v))throw Error('A mix contém amostras inválidas.');peak=Math.max(peak,Math.abs(v));}
-   if(f===0||f/blockFrames%24===0)tell('progress',{percent:Math.round(f/frames*50),stage:'Conferindo o pico da faixa inteira'});
+   meter?.push(y);
+   if(f===0||f/blockFrames%24===0)tell('progress',{percent:Math.round(f/frames*50),stage:meter?'Medindo volume e picos da música inteira':'Conferindo o pico da faixa inteira'});
   });
   checkCancel();
   // One sample-peak attenuation for the entire song, never per block.
-  const gain=peak?Math.min(1,gainLimit/peak):1;
+  meter?.finish();const master=meter?chooseLevel(meter,target):null;
+  const gain=master?.gain??(peak?Math.min(1,gainLimit/peak):1);
   const header=wavHeader(frames,rate);
   let file,temporaryInRam=false;
   async function encode(write){
@@ -99,7 +102,7 @@ async function run(files,options){
   }
   if(file.size!==bytes)throw Error('O tamanho do WAV final não bateu.');
   success=true;
-  tell('ready',{file,tracks:inputs.length,seconds:frames/rate,gainDb:20*Math.log10(gain),temporaryInRam});
+  tell('ready',{file,tracks:inputs.length,seconds:frames/rate,gainDb:20*Math.log10(gain),temporaryInRam,master});
  }catch(e){tell('error',{message:e.message,cancelled:e.name==='AbortError'});}
  finally{
   try{sink?.close();}catch{}

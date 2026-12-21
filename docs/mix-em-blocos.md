@@ -39,3 +39,6 @@ Em Chrome de desktop, os dez M4A do teste de 257,6 s produziram WAV estéreo de 
 
 ### Controles do render web
 “Como exportado” mantém os volumes das fontes, além dos ajustes manuais que o usuário escolher. “Equilibrar banda · suave” aplica filtros e compressão contínuos a instrumentos identificados pelo sufixo do arquivo; entradas desconhecidas ficam sem preset, com volume manual e silenciar disponíveis. Não é o mesmo algoritmo que analisa os timbres da sessão curta. O painel permite ouvir o WAV antes de baixar. Nenhum modo é chamado de master: o teto é de pico de amostra e não de true peak, e não há alvo integrado de LUFS no navegador para esta função.
+
+### Finalização opcional de volume
+A master integral opcional calcula loudness K-weighted por janelas de 400 ms com avanço de 100 ms e gates absoluto/relativo em blocos contínuos; oferece alvos de −16 ou −14 LUFS. Usa um único ganho, limitado por margem de pico estimado, preservando a dinâmica e evitando diferenças de volume entre blocos. Não tenta atingir o alvo a qualquer custo, não usa limitador variável e a estimativa interpolada de pico não é medição certificada.
