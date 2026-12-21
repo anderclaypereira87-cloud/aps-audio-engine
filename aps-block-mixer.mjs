@@ -17,7 +17,7 @@ function filters(x,nodes,c){
 }
 class Channel {
  constructor(rate,params={}){
-  this.gain=db(clamp(finite(params.gainDb,0),-60,12));
+  this.gain=params.mute===true?0:db(clamp(finite(params.gainDb,0),-60,12));
   this.filters=(params.filters||[]).slice(0,6).map(f=>biquad(rate,f));
   this.comp=params.comp;
   this.gr=0;
@@ -30,6 +30,7 @@ class Channel {
   }
  }
  add(input,out){
+  if(this.gain===0)return;
   for(let i=0;i<out.length;i+=2){
    const a=filters(i<input.length?input[i]:0,this.filters,0),b=filters(i<input.length?input[i+1]:0,this.filters,1);
    let g=this.gain;

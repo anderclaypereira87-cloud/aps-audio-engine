@@ -1,5 +1,6 @@
 import './aps-audio-big.js?v=excerpt1';
-import {BlockMixer} from './aps-block-mixer.mjs?v=1';
+import {BlockMixer} from './aps-block-mixer.mjs?v=2';
+import {channelSettings} from './aps-full-mix-presets.mjs?v=1';
 import {wavHeader,pcm24,checkInput,readWaveBlock} from './aps-wav-blocks.mjs?v=1';
 
 const blockFrames=16384, limitSec=600, blobLimit=96*1048576, gainLimit=10**(-2/20);
@@ -11,7 +12,7 @@ const label=async(handle)=>{const file=await handle.getFile();return new File([f
 function writeAll(handle,bytes,at){
  let pos=0;while(pos<bytes.byteLength){const n=handle.write(bytes.subarray(pos),{at:at+pos});if(!n)throw Error('O navegador não conseguiu gravar a mix no aparelho.');pos+=n;}
 }
-async function run(files){
+async function run(files,options){
  if(running)return;
  running=true;cancel=false;
  let dir,sink,outName,success=false;const inputs=[];
@@ -47,7 +48,8 @@ async function run(files){
   if(!preferDisk&&bytes>blobLimit)throw Error('Não há espaço para gerar esse WAV. Use um navegador com mais armazenamento ou um trecho menor.');
   // Read the source twice, keeping one continuous DSP state in each pass.
   // This avoids reserving another song-sized file just to measure the peak.
-  const setup=inputs.map(()=>({}));
+  const setup=inputs.map((_,i)=>channelSettings(files[i].name,options?.channels?.[i],options?.mode));
+  if(setup.every(x=>x.mute))throw Error('Pelo menos uma pista precisa estar ligada.');
   async function pass(visit){
    const mixer=new BlockMixer(rate,setup), readers=inputs.map(t=>t.open());
    try{
@@ -107,8 +109,8 @@ async function run(files){
  }
 }
 self.onmessage=e=>{
- const {kind,files}=e.data||{};
- if(kind==='render')void run(files);
+ const {kind,files,options}=e.data||{};
+ if(kind==='render')void run(files,options);
  if(kind==='cancel')cancel=true;
  if(kind==='discard'&&!running&&result){const old=result;result=null;void remove(old.dir,old.name);}
 };
