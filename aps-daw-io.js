@@ -54,7 +54,17 @@ function compensationSamples(rate,store){
   try{const s=JSON.parse((store||root.localStorage).getItem(KEY)||'null');if(!s||!s.enabled)return 0;
     const ms=Number(s.ms);if(!Number.isFinite(ms)||ms<0||ms>1000)return 0;return Math.round(ms/1000*rate);}catch{return 0;}
 }
-const api={wavInfo,classify,codecMessage,estimateLatency,compensationSamples,KEY};
+// Frame arithmetic: retain the untouched take and hide the leading delay
+// using the same track trim used by playback and the offline renderer.
+function takeBounds(captured,rate,at,sessionLimit,requested){
+ if(!Number.isInteger(captured)||captured<=0||!Number.isFinite(rate)||rate<=0||
+    !Number.isFinite(at)||!Number.isFinite(sessionLimit)||at<0||at>=sessionLimit)throw Error('Limites inválidos para a gravação.');
+ const rawFrames=Math.min(captured,Math.max(1,Math.floor((sessionLimit-at)*rate)));
+ const minFrames=Math.floor(rate*.05);
+ const skip=Math.min(Math.max(0,rawFrames-minFrames),Math.max(0,Number.isFinite(requested)?Math.round(requested):0));
+ return {rawFrames,skip,heardFrames:rawFrames-skip};
+}
+const api={takeBounds,wavInfo,classify,codecMessage,estimateLatency,compensationSamples,KEY};
 if(typeof module!=='undefined'&&module.exports){module.exports=api;return;}
 root.APSDawIO=api;
 
@@ -125,7 +135,7 @@ function mount(){
   <div id="apsIoInfo" class="aps-io-info"></div>
   <div class="aps-io-row"><button type="button" id="apsIoRefresh">Atualizar entradas</button><button type="button" id="apsIoReported">Latência informada</button><button type="button" id="apsIoMeasure">Medir latência</button></div>
   <p class="aps-io-hint">Medir: aproxime o microfone do alto-falante (ou ligue a saída da interface na entrada com um cabo), volume médio, ambiente silencioso. Serão tocados 6 cliques curtos.</p>
-  <label class="check block"><input id="apsIoComp" type="checkbox"${s.enabled?' checked':''}> Compensar atraso nas novas tomadas</label>
+  <label class="check block"><input id="apsIoComp" type="checkbox"${s.enabled?' checked':''}> Compensar atraso nas novas tomadas sem alterar o WAV original</label>
   <label>Atraso (ms) <input id="apsIoMs" type="number" min="0" max="1000" step="0.1" value="${Number(s.ms||0).toFixed(1)}" style="width:6em"></label>
   <div id="apsIoStatus" class="aps-io-status" aria-live="polite"></div>`;
   const head=anchor.parentElement;head.insertAdjacentElement('afterend',wrap);

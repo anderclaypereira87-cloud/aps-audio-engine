@@ -28,6 +28,17 @@ const label=()=>get('bandStatus'), presets=get('bandGenre'), preview=get('bandPr
 Object.entries(window.APSMixAI.GENRES).forEach(([k,v])=>presets.add(new Option(v.label,k)));
 const say=(message,error=false)=>{label().textContent=message;label().dataset.kind=error?'error':'';};
 let ctx, source, at=0, pos=0, version=0, state=null, busy=false, pick='master', clickId=0;
+const actionIds=['bandQuickRun','bandQuickImport','bandRun','bandUseMix','apsAIMix'];
+const configIds=['bandQuickSound','bandGenre','bandTarget','bandCeil','bandReference','bandEQ','bandBleed'];
+const secondsMsg='Importando as pistas… espere terminar para preparar o som.';
+function syncActions(){
+ const importing=bridge.blocked?.()==='import';
+ for(const id of actionIds){const button=get(id);if(button)button.disabled=busy||importing;}
+ for(const id of configIds){const field=get(id);if(field)field.disabled=busy;}
+ if(importing&&!busy)say(secondsMsg);
+ else if(!busy&&label().textContent===secondsMsg)say('A importação terminou. Confira as pistas e prepare seu som.');
+}
+window.addEventListener('aps:import-state',syncActions);
 function stop(keep=true){
  if(source){if(keep)pos=Math.max(0,ctx.currentTime-at);source.onended=null;try{source.stop();}catch{}source.disconnect();source=null;}
  if(!keep)pos=0;clickId++;paint();
@@ -58,12 +69,14 @@ const intentions={
 const copies=b=>[new Float32Array(b.getChannelData(0)),new Float32Array(b.getChannelData(1))];
 async function run(mixFirst,quick=false){
  if(busy)return;
+ const blocked=bridge.blocked?.();
+ if(blocked){syncActions();if(blocked!=='import')say(blocked==='record'?'Pare a gravação antes de finalizar.':'Aguarde o processamento da sessão antes de finalizar.');return;}
  const list=bridge.all();if(list.length<(mixFirst?2:1)){say(mixFirst?'São precisas pelo menos duas pistas para mixar a banda.':'Importe ou grave uma pista primeiro.',true);return;}
  if(bridge.isRecording()){say('Pare a gravação antes de finalizar.',true);return;}
  if(!okSpan(bridge.total())){say('Use uma sessão de 0,5 segundo a 8 minutos; em aparelhos com pouca memória o limite é de 3 minutos.',true);return;}
  if(get('bypass').checked){say('Desative “Ouvir sem efeitos (A/B)” antes de finalizar.',true);return;}
  busy=true;stop(false);state=null;preview.hidden=true;resultView.hidden=true;
- const buttons=['bandQuickRun','bandQuickImport','bandQuickSound','bandRun','bandUseMix','apsAIMix','bandGenre','bandTarget','bandCeil','bandReference','bandEQ','bandBleed'].map(get).filter(Boolean);buttons.forEach(b=>b.disabled=true);
+ syncActions();
  try{
    bridge.stop();
    const intent=quick?(intentions[get('bandQuickSound').value]||intentions.natural):null;
@@ -108,7 +121,7 @@ async function run(mixFirst,quick=false){
    get('bandCompare').options[0].disabled=!before;paint();
    say(Math.abs(output.after-controls.target)>.9?'Prévia pronta. O limitador preservou o teto; o volume final não bateu o alvo exato.':'Prévia pronta. Compare e baixe a versão que já ouviu.');
  }catch(e){say(e.message,true);}
- finally{busy=false;buttons.forEach(b=>b.disabled=false);}
+ finally{busy=false;syncActions();}
 }
 const playLabels={before:'Antes',mix:'Só a mixagem',master:'Depois'};
 function paint(){get('bandPlay').textContent=source?'■ Pausar':'▶ Ouvir '+playLabels[pick].toLowerCase();get('bandCompare').value=pick;}
@@ -137,4 +150,5 @@ function download(which){
 }
 get('bandDownloadMix').onclick=()=>download('mix');
 get('bandDownloadMaster').onclick=()=>download('master');
+syncActions();
 })();
