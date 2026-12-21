@@ -1,0 +1,2 @@
+Mediabunny 1.66.8, by Vanilagy and contributors, Mozilla Public License 2.0.
+The bundled code is unmodified upstream modules bundled with esbuild; the entry point exports Input, BlobSource, MP4 and AudioSampleSink. Obtain corresponding source and license from the exact package: https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz . Upstream project: https://github.com/Vanilagy/mediabunny .

@@ -163,30 +163,49 @@ const idle=()=>new Promise(r=>setTimeout(r,0));
 const BANDS=[31,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000];
 function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]];}}
  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const ur=re[i+j],ui=im[i+j],k=i+j+len/2,vr=re[k]*cr-im[k]*ci,vi=re[k]*ci+im[k]*cr;re[i+j]=ur+vr;im[i+j]=ui+vi;re[k]=ur-vr;im[k]=ui-vi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t;}}}}
-// Mono decimado (rápido em celular fraco): até 30 s do trecho mais forte.
-function monoSegment(buf,maxSec=30){const sr=buf.sampleRate,ch=[...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i)),n=buf.length,len=Math.min(n,Math.floor(maxSec*sr));
- let best=0;if(n>len){const win=Math.floor(sr),cnt=Math.floor(n/win);let bestE=-1;const e=new Float32Array(cnt);for(let w=0;w<cnt;w++){let s=0;for(let i=w*win;i<(w+1)*win;i+=64){const v=ch[0][i];s+=v*v;}e[w]=s;}
-  const span=Math.floor(len/win);let run=0;for(let w=0;w<cnt;w++){run+=e[w];if(w>=span)run-=e[w-span];if(w>=span-1&&run>bestE){bestE=run;best=(w-span+1)*win;}}}
- const x=new Float32Array(len);for(const c of ch)for(let i=0;i<len;i++)x[i]+=c[best+i]/ch.length;return{x,sr,ch:ch.map(c=>c.subarray(best,best+len))};}
-async function analyze(buf){
- const {x,sr,ch}=monoSegment(buf);let pk=0,ss=0;for(const c of ch)for(let i=0;i<c.length;i++){const a=Math.abs(c[i]);if(a>pk)pk=a;}for(let i=0;i<x.length;i++)ss+=x[i]*x[i];
- const rms=Math.sqrt(ss/Math.max(1,x.length));
- const lufs=window.APSMaster?window.APSMaster.integratedLUFS(ch.length>1?[ch[0],ch[1]]:[ch[0]],sr):db(rms)-3;
- await idle();
- const N=2048,hop=Math.max(N,Math.floor(x.length/160)),win=new Float32Array(N).map((_,i)=>.5-.5*Math.cos(2*Math.PI*i/N)),pow=new Float64Array(N/2);let frames=0;
- for(let s=0;s+N<=x.length;s+=hop){const re=new Float64Array(N),im=new Float64Array(N);for(let i=0;i<N;i++)re[i]=x[s+i]*win[i];fft(re,im);for(let k=0;k<N/2;k++)pow[k]+=re[k]*re[k]+im[k]*im[k];frames++;if(frames%40===0)await idle();}
- const bands=BANDS.map((f,i)=>{const lo=f/Math.pow(2,1/6),hi=f*Math.pow(2,1/6);let s=0,c=0;for(let k=Math.max(1,Math.floor(lo*N/sr));k<=Math.min(N/2-1,Math.ceil(hi*N/sr));k++){s+=pow[k];c++;}return 10*Math.log10(s/Math.max(1,c*frames)+1e-20);});
+// Analyze distributed native-time windows; do not stitch unrelated sections for an FFT.
+async function analyze(buf,trim={}){
+ const sr=buf.sampleRate,from=clip(Math.floor((trim.start??0)*sr),0,buf.length),to=clip(Math.ceil((trim.end??buf.duration)*sr),from,buf.length);
+ const ch=Array.from({length:buf.numberOfChannels},(_,i)=>buf.getChannelData(i).subarray(from,to));
+ const S=window.APSSectionAnalysis;
+ const p=S.plan(ch,sr);
+ let pk=0,ss=0,samples=0,lufsPower=0,lufsTime=0,on=0,active=0;
+ // Read every sample for the plain sample peak, yielding once per channel.
+ for(const c of ch){for(let i=0;i<c.length;i++){const x=Math.abs(c[i]);if(x>pk)pk=x;if(i%1000000===999999)await idle();}}
+ const N=2048,win=new Float32Array(N).map((_,i)=>.5-.5*Math.cos(2*Math.PI*i/N)),pow=new Float64Array(N/2),re=new Float64Array(N),im=new Float64Array(N);
+ const sections=[];let frames=0;
+ for(const w of p.windows){
+  const len=w.end-w.start, seconds=len/sr;
+  const view=ch.map(c=>c.subarray(w.start,w.end));
+  const h=Math.max(1,Math.floor(sr*.01)),env=[];
+  let local=0,nLocal=0;
+  for(let j=0;j<len;j+=h){let e=0,n=0;for(let i=j;i<Math.min(j+h,len);i+=2)for(const c of view){e+=c[i]*c[i];n++;}
+   local+=e;nLocal+=n;env.push(Math.sqrt(e/Math.max(1,n)));}
+  ss+=local;samples+=nLocal;
+  const partDb=db(Math.sqrt(local/Math.max(1,nLocal)));
+  const lu=window.APSMaster?.integratedLUFS(view,sr);
+  if(Number.isFinite(lu)){lufsPower+=Math.pow(10,lu/10)*seconds;lufsTime+=seconds;}
+  sections.push({start:(from+w.start)/sr,end:(from+w.end)/sr,rmsDb:partDb,lufs:Number.isFinite(lu)?lu:null});
+  let mean=env.reduce((t,x)=>t+x,0)/Math.max(1,env.length);
+  for(let i=2;i<env.length;i++)if(env[i]-env[i-2]>mean*1.2&&env[i]>env[i-1]&&env[i]>=(env[i+1]||0))on++;
+  active+=seconds;
+  const hop=Math.max(N,Math.floor(len/Math.max(1,Math.floor(120/p.windows.length))));
+  for(const c of view){
+   for(let j=0;j<len;j+=hop){re.fill(0);im.fill(0);for(let i=0;i<Math.min(N,len-j);i++)re[i]=c[j+i]*win[i];
+    fft(re,im);for(let k=0;k<N/2;k++)pow[k]+=re[k]*re[k]+im[k]*im[k];frames++;if(frames%35===0)await idle();}
+  }
+  await idle();
+ }
+ const rms=Math.sqrt(ss/Math.max(1,samples));
+ const lufs=lufsTime?10*Math.log10(lufsPower/lufsTime):db(rms)-3;
+ const bands=BANDS.map(f=>{const lo=f/Math.pow(2,1/6),hi=f*Math.pow(2,1/6);let sum=0,c=0;for(let k=Math.max(1,Math.floor(lo*N/sr));k<=Math.min(N/2-1,Math.ceil(hi*N/sr));k++){sum+=pow[k];c++;}return 10*Math.log10(sum/Math.max(1,c*frames)+1e-20);});
  let num=0,den=0;for(let k=1;k<N/2;k++){num+=k*sr/N*pow[k];den+=pow[k];}const centroid=num/Math.max(1e-20,den);
- // ataques por segundo (envelope 10 ms)
- const h=Math.floor(sr*.01),env=[];for(let s=0;s+h<=x.length;s+=h){let e=0;for(let i=s;i<s+h;i+=2)e+=x[i]*x[i];env.push(Math.sqrt(e/(h/2)));}
- let on=0,mean=env.reduce((a,b)=>a+b,0)/Math.max(1,env.length);for(let i=2;i<env.length;i++)if(env[i]-env[i-2]>mean*1.2&&env[i]>env[i-1]&&env[i]>=(env[i+1]||0))on++;
- const ons=on/Math.max(.1,x.length/sr),crest=db(pk)-db(rms);
  const tot=bands.reduce((a,b)=>a+Math.pow(10,b/10),0),part=(a,b)=>bands.reduce((s,v,i)=>BANDS[i]>=a&&BANDS[i]<=b?s+Math.pow(10,v/10):s,0)/tot;
- return{peakDb:db(pk),rmsDb:db(rms),lufs,crest,centroid,ons,bands,low:part(30,160),mud:part(200,500),pres:part(2000,5000),sib:part(5000,10000),silent:pk<1e-4};
+ return{peakDb:db(pk),rmsDb:db(rms),lufs,crest:db(pk)-db(rms),centroid,ons:on/Math.max(.1,active),bands,low:part(30,160),mud:part(200,500),pres:part(2000,5000),sib:part(5000,10000),silent:pk<1e-4||!p.windows.length,sections,sampledSeconds:p.sampledSeconds,activity:p.activity,duration:(to-from)/sr};
 }
 // ---------- detecção de instrumento ----------
-const ROLES={voz:'🎤 Voz principal',coro:'🎙 Backing vocal',kick:'🥁 Bumbo',snare:'🥁 Caixa',hat:'🎩 Chimbal/pratos',drums:'🥁 Bateria',bass:'🎸 Baixo',guitar:'🎸 Guitarra',violao:'🪕 Violão',keys:'🎹 Teclado/Piano',sanfona:'🪗 Sanfona',horn:'🎺 Metais/sopros',strings:'🎻 Cordas',perc:'🪘 Percussão',other:'🎼 Outros'};
-const NAME_RX=[['coro',/back|coro|bv\b|vocal ?2|apoio/i],['voz',/voz|vocal|vox|cantor|lead/i],['kick',/bumbo|kick|\bbd\b/i],['snare',/caixa|snare|\bcx\b/i],['hat',/chimbal|hi.?hat|\bhh\b|prato|crash|ride|overhead|\boh\b/i],['drums',/bateria|drum/i],['bass',/baixo|bass|contrabaixo/i],['violao',/viol[aã]o|acoustic|nylon/i],['guitar',/guitarra|guitar|gtr/i],['sanfona',/sanfona|acorde[oã]o|accordion|zabumba/i],['keys',/piano|teclado|keys|synth|orgao|órgão|pad/i],['horn',/sax|trompete|trombone|metais|sopro|flauta|horn/i],['strings',/violino|cello|cordas|strings/i],['perc',/percuss|conga|pandeiro|shaker|triangulo|triângulo|timbal/i],['other',/outros|other/i]];
+const ROLES={voz:'🎤 Voz principal',coro:'🎙 Backing vocal',kick:'🥁 Bumbo',snare:'🥁 Caixa',tom:'🥁 Tons / surdo',room:'🎙 Sala / ambiência',hat:'🎩 Chimbal/pratos',drums:'🥁 Bateria',bass:'🎸 Baixo',guitar:'🎸 Guitarra',violao:'🪕 Violão',keys:'🎹 Teclado/Piano',sanfona:'🪗 Sanfona',horn:'🎺 Metais/sopros',strings:'🎻 Cordas',perc:'🪘 Percussão',other:'🎼 Outros'};
+const NAME_RX=[['coro',/back|coro|bv\b|vocal ?2|apoio/i],['voz',/voz|vocal|vox|cantor|lead/i],['kick',/bumbo|kick|\bbd\b/i],['snare',/caixa|snare|\bcx\b/i],['tom',/\b(?:tom\d*|tons|surdo)\b/i],['room',/\b(?:room|sala|ambiencia)\b/i],['hat',/chimbal|hi.?hat|\bhh\b|prato|crash|ride|overhead|\boh\b/i],['drums',/bateria|drum/i],['bass',/baixo|bass|contrabaixo/i],['violao',/viol[aã]o|acoustic|nylon/i],['guitar',/guitarra|guitar|gtr/i],['sanfona',/sanfona|acorde[oã]o|accordion|zabumba/i],['keys',/piano|teclado|keys|synth|orgao|órgão|pad/i],['horn',/sax|trompete|trombone|metais|sopro|flauta|horn/i],['strings',/violino|cello|cordas|strings/i],['perc',/percuss|conga|pandeiro|shaker|triangulo|triângulo|timbal/i],['other',/outros|other/i]];
 function detect(name,a){const n=String(name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');for(const [r,rx] of NAME_RX)if(rx.test(n)||rx.test(name))return{role:r,how:'nome',conf:.9};
  if(a.low>.55&&a.centroid<400)return a.ons>1.2&&a.crest>12?{role:'kick',how:'espectro',conf:.6}:{role:'bass',how:'espectro',conf:.65};
  if(a.ons>2.5&&a.crest>13&&a.sib+a.pres>.12)return{role:a.low>.2?'drums':'hat',how:'espectro',conf:.55};
@@ -204,14 +223,14 @@ const GENRES={
  forro:{label:'Forró / Piseiro',voz:1,width:.95,rev:10,del:6,duck:5,bright:1.5,comp:1.2,lufs:-11},
  acustico:{label:'Acústico',voz:1,width:1,rev:18,del:3,duck:0,bright:.5,comp:.7,lufs:-16}};
 // volume alvo relativo (LU) e prioridade por papel
-const LEVEL={voz:0,coro:-7,kick:-3,snare:-4,hat:-11,drums:-3,bass:-4,guitar:-7,violao:-6,keys:-8,sanfona:-6,horn:-8,strings:-9,perc:-10,other:-9};
+const LEVEL={voz:0,coro:-7,kick:-3,snare:-4,tom:-7,room:-12,hat:-11,drums:-3,bass:-4,guitar:-7,violao:-6,keys:-8,sanfona:-6,horn:-8,strings:-9,perc:-10,other:-9};
 const PRIO={voz:10,kick:8,bass:7,snare:7,drums:7,sanfona:6,violao:5,guitar:5,keys:4,horn:4,coro:4,strings:3,perc:3,hat:3,other:2};
-const HPF={voz:90,coro:120,kick:30,snare:80,hat:300,drums:35,bass:35,guitar:100,violao:90,keys:60,sanfona:110,horn:120,strings:90,perc:150,other:110};
-const COMP={voz:[-24,3,.006,.12],coro:[-24,3,.01,.15],kick:[-18,4,.02,.1],snare:[-18,3.5,.008,.12],hat:[-20,2,.005,.1],drums:[-18,2.5,.012,.15],bass:[-24,4,.012,.18],guitar:[-20,2.5,.015,.18],violao:[-22,2.5,.01,.15],keys:[-22,2,.02,.2],sanfona:[-22,2.5,.012,.18],horn:[-20,2.5,.01,.15],strings:[-24,1.8,.03,.3],perc:[-20,2.5,.005,.1],other:[-20,2,.015,.2]};
+const HPF={voz:90,coro:120,kick:30,snare:80,tom:50,room:35,hat:300,drums:35,bass:35,guitar:100,violao:90,keys:60,sanfona:110,horn:120,strings:90,perc:150,other:110};
+const COMP={voz:[-24,3,.006,.12],coro:[-24,3,.01,.15],kick:[-18,4,.02,.1],snare:[-18,3.5,.008,.12],tom:[-19,2.5,.016,.18],room:[-18,1.35,.03,.28],hat:[-20,2,.005,.1],drums:[-18,2.5,.012,.15],bass:[-24,4,.012,.18],guitar:[-20,2.5,.015,.18],violao:[-22,2.5,.01,.15],keys:[-22,2,.02,.2],sanfona:[-22,2.5,.012,.18],horn:[-20,2.5,.01,.15],strings:[-24,1.8,.03,.3],perc:[-20,2.5,.005,.1],other:[-20,2,.015,.2]};
 const SEND={voz:[1,1],coro:[1.3,.6],kick:[0,0],snare:[.6,0],hat:[.2,0],drums:[.35,0],bass:[0,0],guitar:[.6,.5],violao:[.7,.3],keys:[.8,.4],sanfona:[.6,.2],horn:[.8,.3],strings:[1.1,.2],perc:[.5,.1],other:[.6,.3]};
 // ---------- estado ----------
 let info=new Map(),before=null,after=null,showing='B',undoStack=[],log=[],lastConflicts=[];
-const PARAMS=['gain','pan','bass','mid','midFreq','treble','comp','hpf','reverb','delay'];
+const PARAMS=['gain','pan','bass','mid','midFreq','treble','comp','hpf','reverb','delay','bleed','channelComp'];
 function snap(){return B().all().map(t=>({id:t.id,v:Object.fromEntries(PARAMS.map(k=>[k,t[k]])),ai:t.ai?JSON.parse(JSON.stringify(t.ai)):null}));}
 function restore(s){for(const r of s){const t=B().raw(r.id);if(!t)continue;Object.assign(t,r.v);t.ai=r.ai?JSON.parse(JSON.stringify(r.ai)):null;if(!t.ai)delete t.ai;}B().refresh();}
 // ---------- UI ----------
@@ -219,7 +238,7 @@ const panel=document.createElement('section');panel.id='apsMixAI';panel.classNam
 panel.innerHTML=`<div class="aps-ai-head"><div><h2>🤖 Mixagem IA</h2><p class="aps-ai-sub">Ouve cada pista, reconhece o instrumento e mixa sozinha — tudo no seu aparelho, sem internet paga.</p></div>
 <label class="aps-ai-genre">Estilo <select id="apsAIGenre">${Object.entries(GENRES).map(([k,g])=>`<option value="${k}">${g.label}</option>`).join('')}</select></label></div>
 <div class="aps-ai-actions"><button id="apsAIAnalyze" type="button">🔍 Analisar pistas</button><button id="apsAIMix" type="button" class="gold">✨ Mixagem IA (1 toque)</button><button id="apsAIAB" type="button" disabled>🅰🅱 Comparar: ouvindo IA</button><button id="apsAIUndo" type="button" disabled>↩ Desfazer</button></div>
-<details class="aps-ai-opts"><summary>Opções da IA</summary><label><input type="checkbox" id="apsAIOptEQ" checked> EQ automático e mascaramento</label><label><input type="checkbox" id="apsAIOptComp" checked> Compressão por instrumento</label><label><input type="checkbox" id="apsAIOptPan" checked> Panorama automático</label><label><input type="checkbox" id="apsAIOptDuck" checked> Sidechain bumbo → baixo</label><label><input type="checkbox" id="apsAIOptDeess" checked> De-esser na voz</label><label><input type="checkbox" id="apsAIOptFx" checked> Reverb e delay pelo estilo</label></details>
+<details class="aps-ai-opts"><summary>Opções da IA</summary><label><input type="checkbox" id="apsAIOptEQ" checked> EQ automático e mascaramento</label><label><input type="checkbox" id="apsAIOptComp" checked> Compressão por instrumento</label><label><input type="checkbox" id="apsAIOptBleed"> Sugerir limpeza apenas em microfones próximos identificados</label><label><input type="checkbox" id="apsAIOptPan" checked> Panorama automático</label><label><input type="checkbox" id="apsAIOptDuck" checked> Sidechain bumbo → baixo</label><label><input type="checkbox" id="apsAIOptDeess" checked> De-esser na voz</label><label><input type="checkbox" id="apsAIOptFx" checked> Reverb e delay pelo estilo</label></details>
 <div class="aps-ai-ref"><label class="aps-ai-file">🎧 Música de referência<input id="apsAIRef" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg"></label><button id="apsAIRefMatch" type="button" disabled>🎯 Igualar à referência</button><span id="apsAIRefInfo" class="aps-ai-small"></span></div>
 <p id="apsAIStatus" class="aps-ai-status" role="status">Importe as pistas (ou use as 6 do separador) e toque em ✨ Mixagem IA.</p>
 <div id="apsAITracks" class="aps-ai-tracks"></div>
@@ -229,15 +248,15 @@ const mixer=$('apsBandMixer');mixer.parentNode.insertBefore(panel,mixer.nextSibl
 const say=(t,k)=>{const e=$('apsAIStatus');e.textContent=t;e.dataset.kind=k||'';};
 function fmt(v,d=1){return Number.isFinite(v)?v.toFixed(d):'—';}
 function drawTracks(){const root=$('apsAITracks');root.replaceChildren();for(const t of B().all()){const a=info.get(t.id);if(!a)continue;const d=document.createElement('div');d.className='aps-ai-card';
- d.innerHTML=`<strong>${ROLES[a.role]||a.role}</strong><small>${t.name.replace(/</g,'&lt;')} · reconhecido pelo ${a.how}</small><span>LUFS <b>${fmt(a.lufs)}</b></span><span>Pico <b>${fmt(a.peakDb)} dB</b></span><span>Crista <b>${fmt(a.crest)} dB</b></span><span>Brilho <b>${Math.round(a.centroid)} Hz</b></span>`;
- const sel=document.createElement('select');sel.setAttribute('aria-label','Instrumento de '+t.name);for(const[k,v]of Object.entries(ROLES))sel.add(new Option(v,k));sel.value=a.role;sel.onchange=()=>{a.role=sel.value;a.how='você';drawTracks();};d.append(sel);root.append(d);}}
+ d.innerHTML=`<strong>${ROLES[a.role]||a.role}</strong><small>${t.name.replace(/</g,'&lt;')} · reconhecido pelo ${a.how}</small><span>LUFS est. <b>${fmt(a.lufs)}</b></span><span>Pico <b>${fmt(a.peakDb)} dB</b></span><span>Crista <b>${fmt(a.crest)} dB</b></span><span>Brilho <b>${Math.round(a.centroid)} Hz</b></span>`;
+ const sel=document.createElement('select');sel.setAttribute('aria-label','Instrumento de '+t.name);for(const[k,v]of Object.entries(ROLES))sel.add(new Option(v,k));sel.value=a.role;sel.onchange=()=>{a.role=sel.value;a.how='você';t.mixRole=sel.value;B().dirty?.();drawTracks();};d.append(sel);const evidence=document.createElement('details'),head=document.createElement('summary'),rows=document.createElement('ul');head.textContent=a.sections.length+(a.sections.length===1?' trecho · ':' trechos · ')+fmt(a.sampledSeconds,0)+' s analisados';evidence.append(head,rows);for(const w of a.sections){const li=document.createElement('li'),stamp=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0');li.textContent=stamp(w.start)+'–'+stamp(w.end)+' · '+fmt(w.rmsDb)+' dBFS RMS';rows.append(li);}d.append(evidence);root.append(d);}}
 async function analyzeAll(){const list=B().all();if(!list.length)throw Error('Não há pistas. Importe suas pistas ou toque em Demonstração.');
- for(let i=0;i<list.length;i++){const t=list[i];say('Analisando '+(i+1)+'/'+list.length+': '+t.name+'…');await idle();if(info.has(t.id)&&info.get(t.id).buf===t.buf)continue;const a=await analyze(t.buf);Object.assign(a,detect(t.name,a),{buf:t.buf});info.set(t.id,a);}
+ for(let i=0;i<list.length;i++){const t=list[i];say('Analisando '+(i+1)+'/'+list.length+': '+t.name+'…');await idle();const start=t.trimIn||0,end=t.trimOut??t.buf.duration;const cache=info.get(t.id);if(cache?.buf===t.buf&&cache.trimStart===start&&cache.trimEnd===end)continue;const a=await analyze(t.buf,{start,end});a.trimStart=start;a.trimEnd=end;Object.assign(a,Object.hasOwn(ROLES,t.mixRole)?{role:t.mixRole,how:'você',conf:1}:detect(t.name,a),{buf:t.buf});info.set(t.id,a);}
  for(const id of [...info.keys()])if(!list.some(t=>t.id===id))info.delete(id);
- drawTracks();say('Análise pronta: '+list.length+' pistas reconhecidas. Corrija o instrumento se precisar e toque em ✨ Mixagem IA.','ok');}
+ drawTracks();say('Análise pronta: '+list.length+' pistas analisadas em trechos da sessão. Confira o tipo de instrumento e toque em ✨ Mixagem IA.','ok');}
 // ---------- mascaramento ----------
 const ZONES=[{name:'graves',lo:40,hi:120},{name:'grave-médio (embolado)',lo:160,hi:400},{name:'médios',lo:500,hi:1600},{name:'presença',lo:2000,hi:5000}];
-function conflicts(list){const out=[];for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const A=info.get(list[i].id),C=info.get(list[j].id);if(!A||!C||A.silent||C.silent)continue;
+function conflicts(list){const out=[];for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const A=info.get(list[i].id),C=info.get(list[j].id);if(!A||!C||A.silent||C.silent)continue;const overlap=window.APSSectionAnalysis.overlapSeconds(A.activity,list[i].start||0,C.activity,list[j].start||0);if(overlap<.45)continue;
  for(const z of ZONES){const idx=BANDS.map((f,k)=>f>=z.lo&&f<=z.hi?k:-1).filter(k=>k>=0);
   const rel=a=>Math.max(...idx.map(k=>a.bands[k]))-Math.max(...a.bands);
   const ra=rel(A),rc=rel(C);if(ra>-6&&rc>-6){let peakK=idx[0],best=-1e9;for(const k of idx){const s=Math.min(A.bands[k]-Math.max(...A.bands),C.bands[k]-Math.max(...C.bands));if(s>best){best=s;peakK=k;}}
@@ -256,9 +275,26 @@ function duckCurve(kickT,depthDb,total){const R=100,buf=kickT.buf,sr=buf.sampleR
  for(let k=1;k<env.length;k++)if(env[k]>thr&&env[k]>env[k-1]*1.6){hits++;for(let r=0;r<=relN;r++){const idx=off+k+r;if(idx>=n)break;const g=depth+(1-depth)*(r/relN);curve[idx]=Math.min(curve[idx],g);}}
  return{curve:curve.map(v=>+v.toFixed(3)),rate:R,hits};}
 // ---------- a mixagem ----------
-async function aiMix(){const list=B().all();await analyzeAll();const G=GENRES[$('apsAIGenre').value]||GENRES.pop,opt=id=>$(id).checked;
- const s0=snap();log=[];const add=(icon,txt)=>log.push(icon+' '+txt);
+async function aiMix(intent=null){const list=B().all();await analyzeAll();const base=GENRES[$('apsAIGenre').value]||GENRES.pop,opt=id=>$(id).checked;
+ const G=intent?{...base,comp:clip(base.comp*(intent.comp||1),.65,1.45),width:clip(base.width*(intent.width||1),.65,1.3),bright:clip(base.bright+(intent.bright||0),-2,4),rev:clip(base.rev*(intent.space||1),0,28),del:clip(base.del*(intent.space||1),0,18),duck:clip(Math.round(base.duck*(intent.duck||1)),0,6)}:base;
+ let s0;log=[];const add=(icon,txt)=>log.push(icon+' '+txt);
+ const dyn=window.APSChannelDynamics, proposed=[];
+ if(opt('apsAIOptBleed')&&dyn){
+  for(const t of list){
+   if(t.bleed||t.bypass||!t.buf||info.get(t.id)?.silent)continue; // preserve manual decisions, including explicit OFF
+   const p=dyn.profile(t.name);
+   if(!['kick','snare','tom'].includes(p))continue;
+   const b=t.buf;
+   try{const choice=await dyn.recommend(t,p);if(choice.enabled)proposed.push({t,b,choice});}
+   catch(e){add('⚠️','Limpeza não aplicada em '+t.name+': '+e.message);}
+  }
+  if(list.length!==B().all().length||list.some(t=>B().raw(t.id)!==t)||proposed.some(x=>x.t.buf!==x.b))throw Error('As pistas mudaram durante a análise. Execute a mixagem novamente.');
+  s0=snap();
+  for(const {t,choice} of proposed){if(t.bleed)continue;t.bleed=choice;add('🧹',t.name+': expansão suave, com redução máxima de '+choice.range+' dB. O áudio original foi preservado.');}
+  if(!proposed.length)add('ℹ️','Sem sugestão segura de limpeza para bumbo, caixa ou tons. Overheads e sala foram preservados.');
+ }
  const act=list.filter(t=>!info.get(t.id).silent);
+ if(!s0)s0=snap();
  // 1) gain staging
  const want=act.map(t=>{const a=info.get(t.id),lv=LEVEL[a.role]??-9,target=-18+lv+(a.role==='voz'?G.voz:0);return{t,a,f:lin(target-a.lufs)};});
  const scale=Math.min(1,1.25/Math.max(...want.map(w=>w.f),1e-9));
@@ -272,6 +308,7 @@ async function aiMix(){const list=B().all();await analyzeAll();const G=GENRES[$(
   if(r==='voz'){t.ai.eq.push({type:'peaking',f:3000,g:+(1.5+G.bright*.5).toFixed(1),q:1});t.treble=clip(Math.round(G.bright),0,4);add('🎤',t.name+': realcei a presença em 3 kHz para a voz ficar clara e na frente.');}
   if(r==='kick'){t.ai.eq.push({type:'peaking',f:60,g:2,q:1.2},{type:'peaking',f:350,g:-3,q:1.5},{type:'peaking',f:3500,g:2,q:1.5});add('🥁',t.name+': peso em 60 Hz, tirei "papelão" em 350 Hz e dei ataque em 3,5 kHz.');}
   if(r==='bass'){t.ai.eq.push({type:'peaking',f:800,g:1.5,q:1});add('🎸',t.name+': um pouco de 800 Hz para o baixo aparecer em caixinha de celular.');}
+  if(r==='tom'){t.ai.eq.push({type:'peaking',f:280,g:-1.4,q:1.3});}
   if(r==='snare'){t.ai.eq.push({type:'peaking',f:200,g:1.5,q:1.2},{type:'peaking',f:5000,g:1.5,q:1});}
   if(['guitar','violao','keys','sanfona'].includes(r)&&act.some(x=>info.get(x.id).role==='voz')){t.ai.eq.push({type:'peaking',f:2500,g:-2,q:1.2});add('🎶',t.name+': abri espaço de 2 dB em 2,5 kHz para a voz passar por cima.');}
  }
@@ -281,11 +318,11 @@ async function aiMix(){const list=B().all();await analyzeAll();const G=GENRES[$(
   add('⚔️',`${c.keep.name} e ${t.name} brigavam nos ${c.zone.name} (~${c.f} Hz). Cortei ${Math.abs(g).toFixed(1)} dB em ${t.name} para ${c.keep.name} aparecer sem aumentar volume.`);}
  if(opt('apsAIOptEQ')&&!fixed)add('✅','Não achei instrumentos brigando forte pela mesma frequência.');
  // 4) compressão
- if(opt('apsAIOptComp'))for(const{t,a}of want){const c=COMP[a.role]||COMP.other;const th=clip(Math.round(a.rmsDb+(a.crest>14?4:7)),-40,-8);t.comp=false;t.ai.comp={th:Math.min(th,c[0]+8),ratio:+(c[1]*G.comp).toFixed(1),att:c[2],rel:c[3],knee:8,makeup:clip(+((c[1]*G.comp-1)*1.2).toFixed(1),0,5)};}
- if(opt('apsAIOptComp'))add('🗜','Compressão própria para cada instrumento (voz 3:1 rápida, baixo 4:1, bumbo segura o ataque, violões/teclados leves).');
+ if(opt('apsAIOptComp'))for(const{t,a}of want){if(t.channelComp?.enabled)continue;const c=COMP[a.role]||COMP.other;const th=clip(Math.round(a.rmsDb+(a.crest>14?4:7)),-40,-8);t.comp=false;t.ai.comp={th:Math.min(th,c[0]+8),ratio:+(c[1]*G.comp).toFixed(1),att:c[2],rel:c[3],knee:8,makeup:clip(+((c[1]*G.comp-1)*1.2).toFixed(1),0,5)};}
+ if(opt('apsAIOptComp'))add('🗜','Compressão sugerida por instrumento. Compressores manuais ativados foram mantidos.');
  // 5) panorama
  if(opt('apsAIOptPan')){const sides={};const center=['voz','kick','snare','bass','drums'];let flip=1;
-  for(const{t,a}of want){if(center.includes(a.role)){t.pan=0;continue;}const base={guitar:45,violao:35,keys:25,sanfona:20,horn:40,strings:50,coro:55,perc:30,hat:20,other:30}[a.role]??30;const n=sides[a.role]=(sides[a.role]||0)+1;const side=n%2?flip:-flip;flip=-flip;t.pan=clip(Math.round(side*base*G.width*(1+.15*Math.floor((n-1)/2))),-90,90);}
+  for(const{t,a}of want){if(center.includes(a.role)){t.pan=0;continue;}if(a.role==='room')continue;const base={tom:18,guitar:45,violao:35,keys:25,sanfona:20,horn:40,strings:50,coro:55,perc:30,hat:20,other:30}[a.role]??30;const n=sides[a.role]=(sides[a.role]||0)+1;const side=n%2?flip:-flip;flip=-flip;t.pan=clip(Math.round(side*base*G.width*(1+.15*Math.floor((n-1)/2))),-90,90);}
   add('↔️','Panorama: voz, bumbo, caixa e baixo no centro; '+want.filter(w=>w.t.pan).map(w=>w.t.name+(w.t.pan<0?' à esquerda ':' à direita ')+Math.abs(w.t.pan)).join(', ')+'.');}
  // 6) sidechain bumbo → baixo
  const kick=want.find(w=>w.a.role==='kick')||want.find(w=>w.a.role==='drums'),bass=want.filter(w=>w.a.role==='bass');

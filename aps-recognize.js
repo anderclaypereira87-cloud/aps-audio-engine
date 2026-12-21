@@ -33,7 +33,12 @@ async function analyze(t){const dur=Math.min(30,t.trimOut-t.trimIn),x=monoSeg(t.
  const ig=instGuess(f,pitched,ons.length,dur,t.name),gv=groove(ons,bpm,{lowOns}),sg=styleGuess(bpm,gv,ig.inst);
  const tags=[INST[ig.inst]||ig.inst,bpm+' BPM',(STY[sg.style]||sg.style)+(sg.conf<.5?'?':''),gv.swing>12?'swing':'reto'];
  return{inst:ig.inst,instAudio:ig.audio,bpm,groove:gv,style:sg.style,styleConf:+sg.conf.toFixed(2),styleRank:sg.rank,features:{centroid:Math.round(f.centroid),lowR:+f.lowR.toFixed(2),hiR:+f.hiR.toFixed(2),pitched:+pitched.toFixed(2),onsetsPerSec:+(ons.length/dur).toFixed(2)},tags,at:new Date().toISOString(),v:1};}
-async function recognize(id){const t=B.all().find(u=>u.id===id);if(!t)return null;const r=await analyze(t);t.recog=r;t.tags=r.tags;B.commit();return r;}
+async function recognize(id){
+ const t=B.all().find(u=>u.id===id);if(!t)return null;
+ const {buf,trimIn,trimOut,name}=t, r=await analyze({buf,trimIn,trimOut,name});
+ if(B.all().find(u=>u.id===id)!==t||t.buf!==buf||t.trimIn!==trimIn||t.trimOut!==trimOut||t.name!==name)return null;
+ t.recog=r;t.tags=r.tags;B.commitMetadata();return r;
+}
 let queue=Promise.resolve(),seen=new Set();
 function auto(){if($('apsRecAuto')&&!$('apsRecAuto').checked)return;if(root.APSPlan&&!root.APSPlan.allowed('reconhecimento'))return;for(const t of B.all()){if(seen.has(t.buf)||t.recog)continue;seen.add(t.buf);const id=t.id;queue=queue.then(()=>new Promise(r=>(root.requestIdleCallback||setTimeout)(r,{timeout:1500}))).then(()=>recognize(id)).then(r=>{if(r){for(const u of B.all())if(u.buf===B.all().find(z=>z.id===id)?.buf&&!u.recog){u.recog=r;u.tags=r.tags;}}}).catch(()=>{});}}
 // ---------- biblioteca APS (formato) ----------

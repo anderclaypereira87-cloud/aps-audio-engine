@@ -13,3 +13,21 @@ t('silêncio = nada encontrado, não salva',()=>{const r=IO.estimateLatency(new 
 t('variação grande = não confiável',()=>{const {rec,clicks,rate}=sim(4800,{jitter:2000});const r=IO.estimateLatency(rec,rate,clicks);assert.equal(r.reliable,false);});
 t('compensationSamples respeita desligado/limites',()=>{const st=v=>({getItem:()=>JSON.stringify(v)});assert.equal(IO.compensationSamples(48000,st({enabled:false,ms:20})),0);assert.equal(IO.compensationSamples(48000,st({enabled:true,ms:20})),960);assert.equal(IO.compensationSamples(48000,st({enabled:true,ms:5000})),0);});
 console.log(`${n} testes ok`);
+
+t('compensação alinha a tomada pela margem sem descartar o WAV original',()=>{
+ const rate=48000, delay=3840, raw=rate*180;
+ const b=IO.takeBounds(raw,rate,10,600,delay);
+ assert.deepEqual(b,{rawFrames:raw,skip:delay,heardFrames:raw-delay});
+ // Pulsos aos 2, 60 e 175 s depois de 80 ms de atraso: o recorte desloca
+ // todos igualmente, sem alterar a taxa ou acumular erro no fim da tomada.
+ const beats=[2,60,175].map(sec=>sec*rate+delay);
+ assert.deepEqual(beats.map(frame=>(frame-b.skip)/rate),[2,60,175]);
+});
+t('compensação extrema preserva tomadas curtas e respeita o fim da sessão',()=>{
+ const b=IO.takeBounds(24000,48000,599.9,600,48000);
+ assert.equal(b.skip,b.rawFrames-2400);
+ assert.equal(b.heardFrames,2400);
+ assert.ok(b.rawFrames<=4800);
+ assert.deepEqual(IO.takeBounds(600,48000,0,600,50000),{rawFrames:600,skip:0,heardFrames:600});
+ assert.equal(IO.takeBounds(48000,48000,0,600,NaN).skip,0);
+});

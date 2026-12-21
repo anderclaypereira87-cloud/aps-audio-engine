@@ -1,0 +1,18 @@
+.aps-dyn{margin:.65rem 0;padding:.7rem;border:1px solid #303746;border-radius:10px;background:#111821;color:#e9eaf0}
+.aps-dyn summary{cursor:pointer;font-weight:720;color:#e8bc74;min-height:32px}
+.aps-dyn p{margin:.12rem 0 .55rem}
+.aps-dyn-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:.4rem .55rem}
+.aps-dyn-grid label{display:grid;align-content:start;gap:.22rem;font-size:.78rem;color:#c3c9d4}
+.aps-dyn-grid input,.aps-dyn select{min-height:38px;min-width:0;width:100%;padding:.3rem;border-radius:5px;border:1px solid #434b59;background:#0b1016;color:#f1f3f6}
+.aps-dyn-check{display:flex;align-items:center;gap:.45rem;min-height:40px;color:#eef0f4}
+.aps-dyn-actions{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.aps-dyn-actions select{flex:1;min-width:9.5rem}
+#apsBandFinalize[open]{margin:1rem;padding:.9rem}
+#apsBandFinalize .aps-dyn-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
+#apsBandFinalize .aps-dyn-actions[hidden],#apsBandFinalize [hidden]{display:none!important}
+#apsBandFinalize #bandPreview{margin-top:.6rem}
+
+.aps-band-simple{border-bottom:1px solid #344051;margin:0 0 .7rem;padding:0 0 .6rem}
+.aps-band-simple label{font-size:.8rem;display:grid;gap:.22rem;min-width:min(100%,200px)}
+#bandAdvanced>summary{color:#bdc8d8;font-size:.9rem}
+#bandCompare{min-width:min(16rem,100%)}
