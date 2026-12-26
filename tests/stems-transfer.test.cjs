@@ -6,7 +6,11 @@ const vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const separator=fs.readFileSync(path.join(root,'separador.js'),'utf8');
 const daw=fs.readFileSync(path.join(root,'daw.html'),'utf8');
-const receiver=daw.slice(daw.indexOf('let apsReceivingStems=false;'),daw.indexOf("window.addEventListener('aps:import-transferred-stems'"));
+// Fatia larga (de "let apsReceivingStems" ao fim do receptor das peças): o
+// receptor de pistas agora usa os helpers do modo leve generalizado,
+// definidos adiante no arquivo — recorte equivalente ao das suítes
+// drum-pieces-daw/open-all-daw.
+const receiver=daw.slice(daw.indexOf('let apsReceivingStems=false;'),daw.indexOf('window.APSAudioEngine=window.Timbra;'));
 const ids=['vocals','drums','bass','other'];
 const blob=id=>new Blob([new TextEncoder().encode('audio-original-'+id)],{type:'audio/mpeg'});
 
@@ -54,8 +58,8 @@ function sender(db,selected=ids){
 }
 function editor(db,{maxBytes=1_000_000,decodeFailure=0}={}){
  const {el}=ui(),decoded=[],history=[];el('projectName').value='Projeto vazio';el('saveState').textContent='Projeto aberto';
- const context=vm.createContext({console,URL,indexedDB:db.indexedDB,window:{indexedDB:db.indexedDB},MAX_SECONDS:600,MAX_BYTES:maxBytes,
-  $:el,D:{infer:id=>id},location:{href:'https://apsaudio.com.br/daw.html?modulo=gravacao&importStems=1&v=451'},
+ const context=vm.createContext({console,URL,indexedDB:db.indexedDB,window:{indexedDB:db.indexedDB,addEventListener(){}},MAX_SECONDS:600,MAX_BYTES:maxBytes,
+  $:el,D:{infer:id=>id,clamp:(v,a,b)=>Math.min(b,Math.max(a,v))},location:{href:'https://apsaudio.com.br/daw.html?modulo=gravacao&importStems=1&v=451'},
   history:{replaceState(a,b,url){history.push(url);}},
   initAudio:()=>({decodeAudioData:async bytes=>{decoded.push(new TextDecoder().decode(bytes));if(decoded.length===decodeFailure)throw Error('Codec inválido');return {length:4,duration:1,numberOfChannels:2};}}),
   stopPlayback(){},updateDuration(){},redraw(){},selectUI(){},say:message=>{el('status').textContent=message;}
