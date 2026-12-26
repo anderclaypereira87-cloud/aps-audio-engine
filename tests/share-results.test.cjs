@@ -18,7 +18,7 @@ const bateriaHtml=fs.readFileSync(path.join(root,'separador-bateria.html'),'utf8
 const dawHtml=fs.readFileSync(path.join(root,'daw.html'),'utf8');
 
 test('os botões Compartilhar só são criados com suporte, junto dos downloads',()=>{
- assert.match(separadorHtml,/separador\.js\?v=457/);
+ assert.match(separadorHtml,/separador\.js\?v=458/);
  assert.match(separadorJs,/function canShareResult\(blob,name\)/);
  assert.match(separadorJs,/navigator\.canShare\(\{files:\[shareFileFor\(blob,name\)\]\}\)/);
  assert.ok(separadorJs.includes("if(canShareResult(blobsByStem[id],prefix()+'_'+id+'.mp3'))"),'o botão do stem é condicionado ao suporte');
