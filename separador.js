@@ -172,14 +172,91 @@ function mapStem(name){
  if(n.includes('other')||n.includes('outro'))return 'other';
  return null;
 }
+// Envio de arquivos grandes: o caminho navegador → Worker → MVSEP não aguenta
+// corpos muito grandes. A borda da Cloudflare corta uploads acima de ~100 MB e
+// o Worker carrega o corpo inteiro na memória (request.formData()) para montar
+// um segundo envio ao MVSEP — duas cópias do arquivo. Na prática, um WAV de
+// 110,8 MB falhou repetidamente com "Failed to fetch" a ~10% do envio, enquanto
+// arquivos de ~53 MB passam. Acima do limiar abaixo, a página compacta a música
+// para MP3 ANTES de enviar (lamejs via APSShare, o mesmo codificador que a DAW
+// e a tela de bateria por peça já usam); o MVSEP devolve as pistas em MP3 de
+// qualquer forma, então o resultado da separação é o mesmo.
+const UPLOAD_DIRECT_LIMIT_BYTES=40*1024*1024;
+function uploadNeedsCompaction(file){
+ return !!file&&Number(file.size)>UPLOAD_DIRECT_LIMIT_BYTES;
+}
+function formatMB(bytes){return (Number(bytes)/1048576).toFixed(1).replace('.',',');}
+async function ensureShareEncoder(){
+ if(window.APSShare?.mp3)return window.APSShare;
+ await new Promise((resolve,reject)=>{
+  try{
+   const s=document.createElement('script');
+   s.src='./aps-share.js?v=270';
+   s.onload=()=>resolve();
+   s.onerror=()=>reject(Error('Não foi possível carregar o codificador MP3.'));
+   (document.head||document.documentElement||document.body).appendChild(s);
+  }catch(e){reject(e);}
+ });
+ if(window.APSShare?.mp3)return window.APSShare;
+ throw Error('Codificador MP3 indisponível neste navegador.');
+}
+function createDecodeContext(){
+ if(window.OfflineAudioContext)return new window.OfflineAudioContext(2,44100,44100);
+ const AC=window.AudioContext||window.webkitAudioContext;
+ return AC?new AC():null;
+}
+async function prepareUploadFile(file,{signal}={}){
+ if(!uploadNeedsCompaction(file))return file;
+ const help=' Tente enviar a música já em MP3 ou um arquivo menor.';
+ phase('Arquivo grande: enviando versão compacta para separar — o resultado é o mesmo.',3);
+ let share;
+ try{share=await ensureShareEncoder();}
+ catch{throw Error('Este navegador não conseguiu carregar o codificador para preparar a versão compacta deste arquivo grande ('+formatMB(file.size)+' MB).'+help);}
+ ensureActive(signal);
+ const ctx=createDecodeContext();
+ if(!ctx)throw Error('Este navegador não consegue preparar a versão compacta de arquivos grandes ('+formatMB(file.size)+' MB).'+help);
+ let buffer;
+ try{
+  const raw=await file.arrayBuffer();
+  ensureActive(signal);
+  buffer=await ctx.decodeAudioData(raw);
+ }catch(e){
+  ensureActive(signal);
+  throw Error('Não foi possível preparar a versão compacta deste arquivo grande ('+formatMB(file.size)+' MB) neste aparelho.'+help);
+ }finally{
+  if(ctx.close){try{await ctx.close();}catch{}}
+ }
+ ensureActive(signal);
+ // Taxa escolhida pela duração; se mesmo assim passar do limiar, baixa a taxa.
+ const rates=buffer.duration>420?[192,160,128]:[320,192,128];
+ let blob=null;
+ for(const kbps of rates){
+  ensureActive(signal);
+  try{
+   blob=await share.mp3(buffer,{kbps,onProgress:p=>phase('Arquivo grande: compactando a música para enviar… '+Math.round(p*100)+'% — o resultado é o mesmo.',3+Math.round(p*5))});
+  }catch(e){
+   ensureActive(signal);
+   throw Error('Não foi possível compactar este arquivo grande ('+formatMB(file.size)+' MB) neste aparelho.'+help);
+  }
+  if(blob?.size&&blob.size<=UPLOAD_DIRECT_LIMIT_BYTES)break;
+  blob=null;
+ }
+ ensureActive(signal);
+ if(!blob)throw Error('Mesmo compactada, esta música continua grande demais para enviar ('+formatMB(file.size)+' MB). Divida a música em partes ou envie um arquivo menor.');
+ const base=(file.name||'musica').replace(/\.[^.]+$/,'');
+ return new File([blob],base+'.mp3',{type:'audio/mpeg'});
+}
 async function runCloud(file,{signal}={}){
  let saved=readPendingJob();
  if(!saved){
   if(!file)throw Error('Escolha um arquivo de áudio primeiro.');
+  // Arquivo grande é compactado para MP3 antes do envio (ver prepareUploadFile);
+  // o pedido salvo continua com o nome original da música.
+  const uploadFile=await prepareUploadFile(file,{signal});
   // A credencial do MVSEP deve ser configurada como segredo no Worker Cloudflare.
   phase('Enviando música…',10);
   const form=new FormData();
-  form.append('audiofile',file,file.name);
+  form.append('audiofile',uploadFile,uploadFile.name);
   form.append('sep_type','20');
   const mode=selectedStemMode();
   if(mode==='6')form.append('add_opt1','2'); // htdemucs_6s: 6 pistas (+ guitarra e piano)
@@ -280,6 +357,129 @@ async function openInDaw(){
   db?.close();transferring=false;syncControls();$('openDaw').disabled=false;$('downloadAll').disabled=false;
  }
 }
+/* ---------- Abrir TUDO na DAW: instrumentos + bateria aberta em peças ----------
+ * Pedido do dono (26/12/2026): a separação completa de uma vez na DAW, para
+ * mixar de verdade — Voz, Baixo, Outros (e Guitarra/Piano no modo 6 pistas)
+ * como pistas, e a Bateria NÃO entra como pista única: ela é aberta nas 11
+ * peças aqui mesmo, reusando os módulos da tela de peças (aps-drum-pieces.js
+ * detecta os golpes; aps-drum-kit-map.js recria cada peça com os samples dos
+ * kits do APS, no kit padrão da tela: APS Completo = acústico + studio).
+ * Tudo vai numa entrega ÚNICA no banco aps-drum-pieces-transfer-v1 (o mesmo
+ * das peças), com combined:true — o receptor da DAW estendido abre os
+ * instrumentos decodificados e as peças no MODO LEVE (sem decodificar: cada
+ * peça carrega quando a pessoa toca nela), e guarda o MIDI da bateria para
+ * corrigir os golpes. Se a abertura em peças falhar no meio (módulo não
+ * carregou, nenhum golpe etc.), a entrega cai para as pistas da separação —
+ * com a Bateria como pista única — e a DAW avisa: a separação principal
+ * nunca se perde. */
+const ALL_DAW_DB='aps-drum-pieces-transfer-v1';
+const ALL_STEM_ORDER=['vocals','bass','guitar','piano','other','drums'];
+const ALL_DAW_BPM=120;
+let allKitsJson=null;
+async function loadPcmToWav(){
+ // Nos testes, o codificador é injetado em window.__sepCore (mesma convenção
+ // da tela de peças); no navegador, importa o módulo real sob demanda.
+ if(window.__sepCore?.pcmToWav)return window.__sepCore.pcmToWav;
+ const m=await import('./aps-sep-core.js?v=400');
+ return m.pcmToWav;
+}
+async function decodeDrumsMono(blob){
+ const ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:44100});
+ try{
+  const buf=await ctx.decodeAudioData(await blob.arrayBuffer());
+  const mono=new Float32Array(buf.length);
+  for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let i=0;i<buf.length;i++)mono[i]+=d[i]/buf.numberOfChannels;}
+  return {mono,sr:buf.sampleRate,length:buf.length};
+ }finally{try{ctx.close();}catch{}}
+}
+async function buildDrumPiecesFromStem(drumsBlob){
+ const D=window.APSDrumPieces,K=window.APSDrumKitMap;
+ if(!D||!K)throw Error('Os módulos da bateria não carregaram.');
+ phase('Abrindo a bateria em peças…',92);
+ const {mono,sr,length}=await decodeDrumsMono(drumsBlob);
+ const events=D.analyze(mono,sr,{sensitivity:60});
+ if(!events.length)throw Error('Nenhum golpe foi detectado na bateria.');
+ phase('Recriando cada peça com os samples do APS…',95);
+ allKitsJson=allKitsJson||await (await fetch('./kits/kits.json')).json();
+ const map=K.buildMap(allKitsJson,['aps-acustico','aps-studio']);
+ const ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:44100});
+ const decoded={},files=new Set();
+ for(const p of new Set(events.map(e=>e.piece)))for(const f of map[p]?.files||[])files.add(f);
+ try{
+  for(const f of files){
+   const res=await fetch('./'+f);
+   if(!res.ok)throw Error('Não consegui carregar o sample acústico '+f+' (HTTP '+res.status+').');
+   const b=await ctx.decodeAudioData(await res.arrayBuffer());
+   decoded[f]=b.getChannelData(0).slice();
+  }
+ }finally{try{ctx.close();}catch{}}
+ const {tracks}=K.renderPieces(events,map,decoded,sr,length);
+ const pcmToWav=await loadPcmToWav();
+ const order=Array.isArray(D.PIECES)?D.PIECES:Object.keys(D.NAMES||{});
+ const pieces=Object.entries(tracks)
+  .sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]))
+  .map(([piece,track])=>({id:piece,name:(D.NAMES[piece]||piece)+'.wav',type:'audio/wav',blob:pcmToWav(track,track,sr)}));
+ if(!pieces.length)throw Error('As peças da bateria não puderam ser geradas.');
+ return {pieces,midiBlob:new Blob([D.toMidi(events,ALL_DAW_BPM,0)],{type:'audio/midi'}),bpm:ALL_DAW_BPM};
+}
+function openAllTransferDb(){
+ return new Promise((resolve,reject)=>{
+  const r=indexedDB.open(ALL_DAW_DB,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sessions'))r.result.createObjectStore('sessions');};
+  r.onsuccess=()=>{const conn=r.result;conn.onversionchange=()=>{try{conn.close();}catch{}};resolve(conn);};
+  r.onerror=()=>reject(r.error);
+  r.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
+ });
+}
+async function openAllInDaw(){
+ if(!resultBlobs||transferring)return;
+ transferring=true;syncControls();
+ const btns=[$('openDaw'),$('downloadAll'),$('openDrums'),$('openAllDaw')];
+ btns.forEach(b=>{if(b)b.disabled=true;});
+ phase('Preparando tudo para abrir na DAW…',90);
+ let db,pieces=[],midi=null,bpm=ALL_DAW_BPM,piecesFailed=false;
+ try{
+  if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática.');
+  if(resultBlobs.drums&&selectedInstruments().includes('drums')){
+   try{
+    const built=await buildDrumPiecesFromStem(resultBlobs.drums);
+    pieces=built.pieces;bpm=built.bpm;
+    midi={name:prefix()+'_bateria.mid',type:'audio/midi',blob:built.midiBlob};
+   }catch(e){
+    console.warn('Abrir tudo na DAW: a bateria em peças falhou; seguindo com as pistas da separação.',e);
+    piecesFailed=true;pieces=[];midi=null;
+   }
+  }
+  // Com as peças prontas, a Bateria original não entra (entra aberta em
+  // peças); se as peças falharam, ela entra como pista única, como no
+  // "Abrir na DAW" — a separação principal nunca se perde.
+  const stems=selectedResultStems()
+   .filter(s=>piecesFailed||s.id!=='drums')
+   .sort((a,b)=>ALL_STEM_ORDER.indexOf(a.id)-ALL_STEM_ORDER.indexOf(b.id));
+  if(!stems.length&&!pieces.length)throw Error('Não há pistas selecionadas para abrir na DAW.');
+  db=await openAllTransferDb();
+  const row={id:Date.now()+'-'+Math.random().toString(36).slice(2),name:(resultName||prefix()).replace(/\.[^.]+$/,''),bpm,combined:true,piecesFailed,stems,pieces,midi,createdAt:Date.now()};
+  const putRow=()=>new Promise((resolve,reject)=>{
+   const tx=db.transaction('sessions','readwrite');
+   tx.objectStore('sessions').put(row,'latest');
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível salvar a separação para abrir na DAW.'));
+  });
+  try{await putRow();}
+  catch(e){
+   // Se o navegador começou a fechar a conexão antes da escrita, reabre o banco e tenta uma vez.
+   if(!(e&&(e.name==='InvalidStateError'||/connection is closing/i.test(String(e.message||e)))))throw e;
+   try{db.close();}catch{}
+   db=await openAllTransferDb();
+   await putRow();
+  }
+  location.href='./daw.html?modulo=mixagem&importDrumPieces=1&openAll=1';
+ }catch(e){
+  phase('Não foi possível abrir tudo na DAW: '+(e?.message||'tente novamente.'),undefined,true);
+ }finally{
+  db?.close();transferring=false;syncControls();
+  btns.forEach(b=>{if(b)b.disabled=false;});
+ }
+}
 // Entrega da bateria para a tela de bateria por peça: o blob que o separador já
 // tem em memória é gravado no IndexedDB (mesmo padrão do "Abrir na DAW") e a
 // página separador-bateria.html o consome uma única vez ao abrir. Banco próprio
@@ -375,6 +575,7 @@ $('newSeparation')?.addEventListener('click',()=>{
  phase('Escolha a música para iniciar outra separação.',0);
 });
 $('openDaw')?.addEventListener('click',openInDaw);
+$('openAllDaw')?.addEventListener('click',openAllInDaw);
 $('openDrums')?.addEventListener('click',openDrumsPieces);
 $('downloadAll')?.addEventListener('click',downloadAll);
 window.addEventListener('pagehide',()=>{stopPreview();activeController?.abort();});
