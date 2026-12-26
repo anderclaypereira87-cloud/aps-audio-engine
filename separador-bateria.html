@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10141e"><title>Bateria por peça | APS</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#0b1019;color:#f2f2f4;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:480px;margin:auto;padding:24px 16px 60px}.brand{color:#e7c07b;font-weight:800;letter-spacing:.04em;text-align:center;margin-bottom:8px}h1{font-size:26px;margin:0 0 20px;color:#f4d99f;text-align:center}
+.step{font-size:19px;font-weight:800;color:#ffe1a3;margin:26px 0 10px}.step:first-of-type{margin-top:6px}
+.filebtn{display:block;width:100%;min-height:90px;border:2px dashed #b99755;border-radius:14px;background:#111724;color:#f4d99f;font-size:17px;font-weight:700;text-align:center;padding:20px 12px;cursor:pointer;line-height:1.4}
+.filebtn.has-file{border-style:solid;border-color:#7dba7d;background:#15201a;color:#b7e0b7}
+button{display:block;width:100%;min-height:64px;border-radius:14px;background:#dcba78;color:#16181d;font-size:19px;font-weight:800;border:0;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+.progress{height:10px;border-radius:99px;background:#39414d;overflow:hidden;margin-top:16px}.bar{height:100%;width:0;background:linear-gradient(90deg,#9c7537,#e9c587);transition:width .2s}#phase{min-height:28px;font-size:14px;color:#dbcaab;text-align:center;margin:10px 0}
+#result{display:grid;gap:12px;margin-top:16px}.resultcard{background:#222a36;border:1px solid #505d6e;border-radius:14px;padding:16px}.resultcard h3{margin:0 0 8px;font-size:16px;color:#ffe1a3}.resultcard .buttons{display:flex;gap:8px;flex-wrap:wrap}.resultcard button{min-height:48px;font-size:15px;flex:1;margin:0}
+.inst{border:2px solid #455269;background:#1a1f2b;border-radius:14px;padding:16px;text-align:left;font-size:16px;font-weight:650;cursor:pointer;user-select:none}.inst.active{border-color:#e2ba70;background:#3a3329;color:#ffe1a3}.inst input{display:none}
+details{margin-top:28px;border:1px solid #455269;border-radius:14px;padding:12px 14px;background:#141a26}details summary{cursor:pointer;font-weight:700;color:#dbcaab;font-size:15px}label.slider{display:block;font-size:14px;color:#dbcaab;margin:14px 0 4px}input[type=range]{width:100%}input[type=number]{width:90px;min-height:44px;border-radius:10px;border:1px solid #455269;background:#1a1f2b;color:#f2f2f4;font-size:16px;padding:6px 10px}
+.note{font-size:13px;color:#aeb6c5;margin-top:18px}a.back{color:#e7c07b;font-size:14px}
+#styleRow{margin-top:14px}.styletitle{font-size:15px;font-weight:700;color:#ffe1a3;margin-bottom:8px}.stylewrap{display:flex;flex-wrap:wrap;gap:8px}.stylebtn{flex:1 1 30%;min-height:48px;font-size:14px;border-radius:12px;background:#222a36;color:#dbcaab;border:1px solid #505d6e;font-weight:700;cursor:pointer;padding:6px}.stylebtn.active{background:#dcba78;color:#16181d;border-color:#dcba78}.styledesc{font-size:13px;color:#aeb6c5;margin-top:8px;min-height:18px}
+.resultcard .tbtn{flex:0 0 100%;margin-top:8px;background:#39445a;color:#ffe1a3}
+.timbre{margin-top:12px;border-top:1px solid #39445a;padding-top:10px}.trow{display:flex;align-items:center;gap:10px;font-size:14px;color:#dbcaab;margin:8px 0}.tlabel{min-width:74px;font-weight:700}.tval{min-width:86px;color:#ffe1a3}.trow input[type=range]{flex:1}.treset{min-height:44px;font-size:14px;background:#39445a;color:#ffe1a3;margin-top:8px}.tstatus{font-size:13px;color:#b7e0b7;min-height:18px;margin-top:6px;text-align:center}
+</style></head><body><main>
+<div class="brand">APS</div>
+<h1>🥁 Bateria por peça</h1>
+
+<h2 class="step">Escolha o kit da bateria</h2>
+<div id="kitList" style="display:grid;gap:10px">
+ <label class="inst kit active"><input type="radio" name="kit" value="misto" checked> 🎵 APS Completo <small style="display:block;font-weight:500;color:#aeb6c5">Acústico + Studio · todas as peças</small></label>
+ <label class="inst kit"><input type="radio" name="kit" value="aps-acustico"> 🥁 APS Acústico <small style="display:block;font-weight:500;color:#aeb6c5">Bumbo, caixa, tons e surdo</small></label>
+ <label class="inst kit"><input type="radio" name="kit" value="aps-studio"> 🎧 APS Studio <small style="display:block;font-weight:500;color:#aeb6c5">Kit de estúdio completo</small></label>
+</div>
+<p style="font-size:13px;color:#aeb6c5;margin:8px 0 0">Um toque troca o kit inteiro. Depois de abrir as peças, troque o kit e ouça de novo para comparar.</p>
+
+<h2 class="step">1. Envie a bateria</h2>
+<label class="filebtn" id="fileBtn" for="drumsFile">＋ Toque aqui para escolher a bateria<br><small style="font-weight:500;color:#aeb6c5">A pista de bateria que saiu do separador</small></label>
+<input id="drumsFile" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg" style="position:absolute;left:-9999px;width:1px;height:1px" />
+<div id="chosen" style="text-align:center;color:#f4d89a;min-height:24px;margin-top:6px;font-size:13px"></div>
+
+<h2 class="step">2. Toque em abrir por peça</h2>
+<button id="start" type="button">🥁 Abrir por peça</button>
+<div class="progress"><div class="bar" id="bar"></div></div>
+<div id="phase" role="status" aria-live="polite">Primeiro escolha a bateria, no passo 1.</div>
+
+<section id="resultsPanel" hidden>
+ <h2 class="step">3. Ouça e baixe as peças</h2>
+ <button id="downloadZip" type="button">⬇ Baixar tudo</button>
+ <button id="downloadMidi" type="button" style="background:#7dba7d;margin-top:10px">⬇ Baixar MIDI da bateria</button>
+ <div id="styleRow"></div>
+ <div id="result"></div>
+</section>
+
+<details>
+ <summary>⚙ Avançado</summary>
+ <label class="slider" for="sens">Sensibilidade da detecção: <span id="sensOut">60</span></label>
+ <input type="range" id="sens" min="0" max="100" value="60">
+ <label class="slider" for="bpm">Andamento (BPM) gravado no MIDI</label>
+ <input type="number" id="bpm" min="40" max="240" value="120">
+</details>
+
+<p class="note">Cada peça é recriada com samples de bateria acústica de verdade, dos kits do APS — nada de som eletrônico. É áudio recriado com samples, não o microfone original da gravação. No botão 🎛 Timbre de cada peça dá para mexer na afinação, nos graves, médios e agudos e no volume até chegar no som que você quer; os estilos (Bateria APS, DMap, Muse, da Vera, da Sarah e do Hito Pereira) são jeitos prontos aplicados aos nossos próprios kits.</p>
+<p><a class="back" href="./separador.html">← Voltar ao separador</a></p>
+</main>
+<script src="./aps-drum-pieces.js?v=100"></script>
+<script src="./aps-eq-grafico-core.js?v=100"></script>
+<script src="./aps-drum-timbre.js?v=100"></script>
+<script src="./aps-drum-kit-map.js?v=110"></script>
+<script type="module" src="./separador-bateria.js?v=110"></script>
+</body></html>
