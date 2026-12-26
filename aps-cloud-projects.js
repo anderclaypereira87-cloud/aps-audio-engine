@@ -227,6 +227,14 @@ function mount(){
     '<p class="sub">O que você salva em “Meus Projetos” estando logado fica guardado também na nuvem, com as pistas e os ajustes. Abra esta mesma conta em outro aparelho e o projeto está aqui para continuar.</p>'+
     '</div>';
   anchor.insertAdjacentElement('afterend',sec);
+  // A DAW (apsStudio09JS) esconde todo section.panel de .layout e só mostra o que
+  // tem a classe aps-visible, alternada nas abas apenas entre os painéis que já
+  // existiam no parse inicial. Este painel nasce depois (script deferred), então
+  // ele espelha a visibilidade da âncora "Seu projeto": aparece junto dela, na
+  // aba Projetos, que é onde ele foi desenhado para ficar.
+  const syncVis=()=>{sec.classList.toggle('aps-visible',anchor.classList.contains('aps-visible'));};
+  syncVis();
+  if(root.MutationObserver)new MutationObserver(syncVis).observe(anchor,{attributes:true,attributeFilter:['class']});
   $('apsCloudRefresh').onclick=()=>{lastNote='';renderList().catch(()=>{});};
   renderList().catch(()=>{});
 }
