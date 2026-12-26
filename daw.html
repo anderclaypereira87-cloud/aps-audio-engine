@@ -557,12 +557,7 @@ let apsReceivingDrumPieces=false;
    nomeada, e — quando a entrega traz o MIDI da detecção — ele é guardado em
    aps-midi-file-transfer-v1 para o botão "Corrigir golpes" abrir o
    MIDI e Sampler com os golpes no piano roll. Mesmo padrão resiliente e de
-   rollback da importação de pistas separadas (apsReceiveStems).
-   A entrega também pode ser COMBINADA (row.combined, do "Abrir tudo na DAW"
-   do separador): row.stems traz os instrumentos da separação, que entram
-   decodificados ANTES das peças; as peças seguem no modo leve. Se a
-   abertura em peças falhou no separador (row.piecesFailed), a Bateria vem
-   como pista única dentro de row.stems e a mensagem final avisa. */
+   rollback da importação de pistas separadas (apsReceiveStems). */
 const APS_PIECE_TYPES={kick:'kick',snare:'snare',rim:'snare',hat:'hat',open:'hat',tom1:'tom',tom2:'tom',floor:'tom',ride:'hat',crash:'hat',splash:'hat'};
 function apsReadWavPieceInfo(bytes){
  if(!bytes||bytes.length<44)return null;
@@ -618,29 +613,11 @@ async function apsReceiveDrumPieces(){
  try{
   conn.db=await apsOpenDbResilient('aps-drum-pieces-transfer-v1');
   const row=await apsDbRun(conn,'aps-drum-pieces-transfer-v1',db=>new Promise((resolve,reject)=>{const tx=db.transaction('sessions','readonly');const req=tx.objectStore('sessions').get('latest');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);}));
-  const combined=!!row&&row.combined===true;
-  const stemItems=combined&&Array.isArray(row.stems)?row.stems:[];
-  const pieceItems=row&&Array.isArray(row.pieces)?row.pieces:[];
-  if(!row||stemItems.length>6||pieceItems.length>12||(!pieceItems.length&&!stemItems.length))throw Error(combined?'Não encontrei a separação completa para abrir. Volte ao separador e toque em Abrir tudo na DAW.':'Não encontrei as peças da bateria para abrir. Volte à tela Bateria por peça e toque em Abrir peças na DAW.');
-  if(tracks.length+stemItems.length+pieceItems.length>64)throw Error('O mixer aceita no máximo 64 pistas. Remova algumas antes de importar.');
-  // Entrega combinada ("Abrir tudo na DAW" do separador): os instrumentos são
-  // decodificados um a um, como no "Abrir na DAW" das pistas; as peças da
-  // bateria seguem no MODO LEVE abaixo — nada de decodificar a bateria
-  // inteira na abertura, para não travar celular com pouca memória.
-  const pendingStems=[];let requiredStems=memoryBytes();
-  for(const stem of stemItems){
-   if(!stem.blob?.size||typeof stem.blob.arrayBuffer!=='function')throw Error('Uma das pistas da separação está vazia ou incompleta.');
-   const name=String(stem.name||stem.id||'Pista').replace(/\.[^.]+$/,'');
-   say('Abrindo pista: '+name+'…');
-   let buf;try{buf=await initAudio().decodeAudioData(await stem.blob.arrayBuffer());}catch{throw Error('Não foi possível ler a pista '+name+'. Volte ao separador para tentar novamente.');}
-   if(!buf.length||!Number.isFinite(buf.duration)||buf.duration>MAX_SECONDS+.01||buf.numberOfChannels<1||buf.numberOfChannels>2)throw Error('A pista '+name+' deve ser mono ou estéreo, com até 10 minutos.');
-   requiredStems+=buf.length*buf.numberOfChannels*4;
-   if(requiredStems>MAX_BYTES)throw Error('As pistas excedem a memória disponível neste aparelho. Abra menos instrumentos por vez.');
-   pendingStems.push({name,buf,type:D.infer(stem.id||name)});
-  }
+  if(!row||!Array.isArray(row.pieces)||row.pieces.length<1||row.pieces.length>12)throw Error('Não encontrei as peças da bateria para abrir. Volte à tela Bateria por peça e toque em Abrir peças na DAW.');
+  if(tracks.length+row.pieces.length>64)throw Error('O mixer aceita no máximo 64 pistas. Remova algumas antes de importar.');
   before={tracks:tracks.slice(),selected,dirty,notes,notesTrack,name:$('projectName').value,saveState:$('saveState').textContent};
   const pending=[];
-  for(const piece of pieceItems){
+  for(const piece of row.pieces){
    if(!piece.blob?.size||typeof piece.blob.arrayBuffer!=='function')throw Error('Uma das peças da bateria está vazia ou incompleta.');
    const name=String(piece.name||piece.id||'Peça').replace(/\.[^.]+$/,'');
    say('Preparando peça da bateria: '+name+'…');
@@ -650,7 +627,6 @@ async function apsReceiveDrumPieces(){
   }
   stopPlayback(true);
   if(!tracks.length&&row.name)$('projectName').value=String(row.name);
-  for(const stem of pendingStems)addTrack(stem.name,stem.buf,stem.type,{start:0,trimIn:0});
   for(const piece of pending){
    const track=addTrack(piece.name,piece.placeholder,piece.type,{start:0,trimIn:0});
    track.apsLazyPiece={blob:piece.blob,duration:piece.info.duration,sampleRate:piece.info.sampleRate,channels:piece.info.channels};
@@ -680,19 +656,10 @@ async function apsReceiveDrumPieces(){
    }catch(e){console.warn('MIDI da bateria não foi guardado:',e);}
    finally{try{mconn.db?.close();}catch{}}
   }
-  const p=new URL(location.href);const editMidi=p.searchParams.has('editMidi');p.searchParams.delete('importDrumPieces');p.searchParams.delete('editMidi');p.searchParams.delete('openAll');history.replaceState(null,'',p.pathname+p.search+p.hash);
+  const p=new URL(location.href);const editMidi=p.searchParams.has('editMidi');p.searchParams.delete('importDrumPieces');p.searchParams.delete('editMidi');history.replaceState(null,'',p.pathname+p.search+p.hash);
   if(midiSaved){
    const notice=$('apsDrumPiecesMidiNotice');
    if(notice){notice.hidden=false;if(editMidi)notice.scrollIntoView({behavior:'smooth',block:'center'});}
-  }
-  if(combined){
-   let msg='Tudo aberto na DAW: '+pendingStems.length+(pendingStems.length===1?' instrumento':' instrumentos');
-   if(pending.length)msg+=' e '+pending.length+(pending.length===1?' peça':' peças')+' da bateria no modo leve — toque em uma peça para carregar o áudio dela.';
-   else if(row.piecesFailed)msg+='. A bateria não pôde ser aberta em peças desta vez e entrou como pista única; para abrir as peças, use a tela Bateria por peça.';
-   else msg+=' prontos para mixar.';
-   if(midiSaved)msg+=' Para corrigir os golpes, toque em “Corrigir golpes no MIDI e Sampler”.';
-   say(msg);
-  }else if(midiSaved){
    say(pending.length+' peças da bateria abertas na DAW no modo leve: toque em uma peça para carregar o áudio dela. Para corrigir os golpes, toque em “Corrigir golpes no MIDI e Sampler”.');
   }else{
    say(pending.length===1?'Peça da bateria aberta na DAW no modo leve: toque nela para carregar o áudio.':pending.length+' peças da bateria abertas na DAW no modo leve: toque em uma peça para carregar o áudio dela.');
@@ -933,10 +900,6 @@ initBassIRCatalog();
  const params=new URLSearchParams(location.search);
  const notice=document.getElementById('apsDrumPiecesNotice');
  if(params.has('importDrumPieces')&&notice){
-  if(params.has('openAll')){
-   const strong=notice.querySelector('strong');if(strong)strong.textContent='🎛 Separação completa pronta para abrir';
-   const par=notice.querySelector('p');if(par)par.textContent='Instrumentos e a bateria aberta em peças, cada um na sua pista, prontos para mixar. As peças carregam no modo leve, quando você toca nelas. Se houver uma interrupção, toque abaixo para tentar novamente.';
-  }
   notice.hidden=false;
   const receive=()=>window.dispatchEvent(new CustomEvent('aps:import-drum-pieces'));
   if(document.readyState==='complete')receive();else window.addEventListener('load',receive,{once:true});
