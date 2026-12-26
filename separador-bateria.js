@@ -8,7 +8,7 @@
 import {pcmToWav,zipBlobs} from './aps-sep-core.js?v=400';
 const $=id=>document.getElementById(id);
 const D=window.APSDrumPieces,K=window.APSDrumKitMap,T=window.APSDrumTimbre;
-let working=false,player=null,outputs=null,midiBlob=null,baseName='bateria';
+let working=false,player=null,outputs=null,outputPcm=null,outputMp3={},midiBlob=null,baseName='bateria';
 let lastCtx=null,lastEvents=null,lastLength=0,lastSr=44100,kitsJson=null;
 let lastDecoded=null,lastKitKey=null,timbres={},currentStyle='natural';
 let handedDrumsFile=null;
@@ -32,6 +32,24 @@ function phase(msg,percent,error=false){
  if(percent!==undefined)$('bar').style.width=percent+'%';
 }
 function download(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+function canSharePiece(piece){
+ try{
+  if(!window.APSShare?.mp3||!outputPcm?.[piece]||!navigator.share||typeof navigator.canShare!=='function')return false;
+  const probe=new File([new Blob(['x'],{type:'audio/mpeg'})],baseName+'_'+piece+'.mp3',{type:'audio/mpeg'});
+  return navigator.canShare({files:[probe]});
+ }catch{return false;}
+}
+async function sharePiece(piece){
+ if(!outputPcm?.[piece]||!window.APSShare?.mp3)throw Error('O compartilhamento em MP3 não está disponível neste navegador.');
+ if(!outputMp3[piece]){
+  const pcm=outputPcm[piece];
+  const buffer={numberOfChannels:1,sampleRate:lastSr,length:pcm.length,getChannelData:()=>pcm};
+  outputMp3[piece]=await window.APSShare.mp3(buffer,{kbps:128});
+ }
+ const name=baseName+'_'+piece+'.mp3';
+ const file=new File([outputMp3[piece]],name,{type:'audio/mpeg'});
+ await navigator.share({files:[file],title:name});
+}
 function stopPreview(){try{player?.pause();}catch{}player=null;}
 async function preview(blob){stopPreview();const u=URL.createObjectURL(blob);const a=new Audio(u);player=a;a.onended=()=>URL.revokeObjectURL(u);await a.play();}
 
@@ -66,8 +84,8 @@ async function ensureDecoded(){
 }
 function buildOutputs(map){
  const {tracks}=K.renderPieces(lastEvents,map,lastDecoded,lastSr,lastLength,timbres);
- outputs={};
- for(const [piece,track] of Object.entries(tracks))outputs[piece]=pcmToWav(track,track,lastSr);
+ outputs={};outputPcm={};outputMp3={};
+ for(const [piece,track] of Object.entries(tracks)){outputs[piece]=pcmToWav(track,track,lastSr);outputPcm[piece]=track;}
  return [...new Set(lastEvents.map(e=>e.piece))].filter(p=>!outputs[p]);
 }
 /* Reconstrói os WAVs com os timbres atuais (sem recarregar samples). */
@@ -136,6 +154,11 @@ function showResults(events,keepOpenPiece){
   card.innerHTML=`<h3>${D.NAMES[piece]||piece} · ${counts[piece]||0} golpes</h3><div class="buttons"><button class="listen">▶ Ouvir</button><button class="dl">↓ Baixar WAV</button><button class="tbtn">🎛 Timbre</button></div>`;
   card.querySelector('.listen').onclick=()=>preview(outputs[piece]).catch(e=>phase('Erro ao tocar: '+e.message,undefined,true));
   card.querySelector('.dl').onclick=()=>download(outputs[piece],baseName+'_'+piece+'.wav');
+  if(canSharePiece(piece)){
+   const share=document.createElement('button');share.className='share';share.textContent='↗ Compartilhar';
+   share.onclick=()=>sharePiece(piece).catch(e=>{if(e?.name!=='AbortError')phase('Erro ao compartilhar: '+e.message,undefined,true);});
+   card.querySelector('.buttons').append(share);
+  }
   const panel=buildTimbrePanel(piece);
   card.querySelector('.tbtn').onclick=()=>{panel.hidden=!panel.hidden;};
   if(piece===keepOpenPiece)panel.hidden=false;
@@ -191,7 +214,7 @@ async function main(){
  const file=$('drumsFile').files[0]||handedDrumsFile;
  if(!file){phase('Escolha a pista de bateria primeiro.',0,true);return;}
  if(!D||!K||!T){phase('Os módulos da bateria não carregaram. Recarregue a página.',0,true);return;}
- working=true;$('start').disabled=true;$('resultsPanel').hidden=true;stopPreview();outputs=null;
+ working=true;$('start').disabled=true;$('resultsPanel').hidden=true;stopPreview();outputs=null;outputPcm=null;outputMp3={};
  timbres={};currentStyle='natural';lastDecoded=null;lastKitKey=null;
  baseName=(file.name||'bateria').replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]/gi,'_').slice(0,40)||'bateria';
  try{

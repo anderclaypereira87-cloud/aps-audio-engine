@@ -33,6 +33,8 @@ details{margin-top:28px;border:1px solid #455269;border-radius:14px;padding:12px
  <h2 class="step">3. Ouça e baixe as pistas</h2>
  <button id="downloadAll" type="button">⬇ Baixar tudo</button>
  <button id="openDaw" type="button" style="background:#7dba7d;margin-top:10px">Abrir na DAW de gravação</button>
+ <button id="openAllDaw" type="button" style="background:#e2ba70;margin-top:10px">🎛 Abrir tudo na DAW</button>
+ <p style="font-size:13px;color:#aeb6c5;margin:8px 0 0">Instrumentos e a bateria aberta nas peças, cada um na sua pista — para mixar de verdade. As peças abrem no modo leve: carregam quando você toca nelas.</p>
  <div id="result"></div>
 </section>
 
@@ -56,7 +58,10 @@ details{margin-top:28px;border:1px solid #455269;border-radius:14px;padding:12px
  <p id="openDrumsNote" hidden style="font-size:13px;color:#aeb6c5;margin:8px 0 0">Leva a bateria desta separação direto para a tela de bateria por peça, sem baixar nem enviar o arquivo de novo.</p>
 </details>
 </main>
-<script type="module" src="./separador.js?v=456"></script>
+<script src="./aps-drum-pieces.js?v=110"></script>
+<script src="./aps-drum-kit-map.js?v=120"></script>
+<script src="./aps-share.js?v=270"></script>
+<script type="module" src="./separador.js?v=458"></script>
 <script>
 (function(){
  const list=document.getElementById('instList');

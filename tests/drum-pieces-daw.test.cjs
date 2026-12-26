@@ -122,17 +122,29 @@ function editor(db,{decodeFailure=0}={}){
   window:{indexedDB:db.indexedDB,addEventListener(){}},MAX_SECONDS:600,MAX_BYTES:100_000_000,
   $:el,D:{infer:()=>'flat'},location:{href:'https://apsaudio.com.br/daw.html?modulo=mixagem&importDrumPieces=1&editMidi=1'},
   history:{replaceState(a,b,url){history.push(url);}},
-  initAudio:()=>({decodeAudioData:async bytes=>{decoded.push(new TextDecoder().decode(bytes));if(decoded.length===decodeFailure)throw Error('Codec inválido');return {length:4,duration:1,numberOfChannels:2};}}),
+  initAudio:()=>({createBuffer:(channels,length,sampleRate)=>({length,sampleRate,duration:length/sampleRate,numberOfChannels:channels,getChannelData:()=>new Float32Array(length)}),decodeAudioData:async bytes=>{decoded.push(new TextDecoder().decode(bytes));if(decoded.length===decodeFailure)throw Error('Codec inválido');return {length:4,duration:1,numberOfChannels:2};}}),
   stopPlayback(){},updateDuration(){},redraw(){},selectUI(){},report:e=>{throw e;},
   say:message=>{el('status').textContent=message;}});
- vm.runInContext('let tracks=[],selected=null,dirty=false,busy=false,notes=[],notesTrack=null;function guard(){return !busy;}function memoryBytes(){return tracks.length*32;}function addTrack(name,buf,type,settings){tracks.push({name,buf,type,...settings});selected=name;dirty=true;}',context);
+ vm.runInContext('let tracks=[],selected=null,dirty=false,busy=false,notes=[],notesTrack=null;function guard(){return !busy;}function change(){dirty=true;}function memoryBytes(){return tracks.length*32;}function addTrack(name,buf,type,settings){const track={name,buf,type,...settings};tracks.push(track);selected=name;dirty=true;return track;}',context);
  vm.runInContext(dawReceiver,context);
  return {context,el,history,decoded,
   receive:()=>vm.runInContext('apsReceiveDrumPieces()',context),
-  state:()=>JSON.parse(vm.runInContext('JSON.stringify({tracks:tracks.map(t=>({name:t.name,type:t.type})),busy,dirty})',context))};
+  load:index=>vm.runInContext(`apsLoadLazyDrumPiece(tracks[${index}])`,context),
+  state:()=>JSON.parse(vm.runInContext('JSON.stringify({tracks:tracks.map(t=>({name:t.name,type:t.type,trimOut:t.trimOut,lazyLoaded:!!t.apsLazyLoaded,lazyDuration:t.apsLazyPiece?.duration||0,hasLazyBlob:!!t.apsLazyPiece?.blob})),busy,dirty})',context))};
+}
+function wavBlob(label){
+ const sampleRate=44100,channels=2,blockAlign=4,dataBytes=sampleRate*blockAlign; // 1 segundo
+ const bytes=new Uint8Array(44+dataBytes),view=new DataView(bytes.buffer);
+ const text=(offset,value)=>{for(let i=0;i<value.length;i++)bytes[offset+i]=value.charCodeAt(i);};
+ text(0,'RIFF');view.setUint32(4,36+dataBytes,true);text(8,'WAVE');text(12,'fmt ');
+ view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,channels,true);
+ view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate*blockAlign,true);
+ view.setUint16(32,blockAlign,true);view.setUint16(34,16,true);text(36,'data');view.setUint32(40,dataBytes,true);
+ text(44,label);
+ return new Blob([bytes],{type:'audio/wav'});
 }
 function seedPieces(db,{withMidi=true}={}){
- const wav=p=>new Blob(['wav:'+p],{type:'audio/wav'});
+ const wav=wavBlob;
  db.store(PIECES_DB).records.set('latest',{id:'entrega-1',name:'farol_bateria',bpm:97,
   pieces:[{id:'kick',name:'Bumbo.wav',type:'audio/wav',blob:wav('KICK')},
           {id:'snare',name:'Caixa.wav',type:'audio/wav',blob:wav('SNARE')},
@@ -161,7 +173,7 @@ test('os botões novos moram na área de resultados e as versões de cache subir
  const pieces=bateriaHtml.indexOf('id="openPiecesDaw"');
  const midi=bateriaHtml.indexOf('id="openMidiDaw"');
  assert.ok(panel>-1&&zip>panel&&pieces>zip&&midi>pieces,'os botões ficam dentro do painel de resultados, depois dos downloads');
- assert.match(bateriaHtml,/separador-bateria\.js\?v=112/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=113/);
  assert.match(samplerHtml,/midi-sampler\.js\?v=434/);
  assert.match(bateria,/PIECES_DAW_DB='aps-drum-pieces-transfer-v1'/);
  assert.match(dawHtml,/aps-drum-pieces-transfer-v1/);
@@ -218,13 +230,17 @@ test('falha de armazenamento não navega e mantém o resultado na tela',async()=
  assert.match(s.el('phase').textContent,/Não foi possível abrir na DAW/);
 });
 
-test('a DAW cria uma pista por peça, nomeada, consome uma vez e guarda o MIDI',async()=>{
+test('a DAW cria uma pista por peça, nomeada, sem decodificar no modo leve, consome uma vez e guarda o MIDI',async()=>{
  const db=database();seedPieces(db);
  const e=editor(db);
  await e.receive();
  const st=e.state();
- assert.deepEqual(st.tracks,[{name:'Bumbo',type:'kick'},{name:'Caixa',type:'snare'},{name:'Chimbal aberto',type:'hat'}]);
- assert.deepEqual(e.decoded,['wav:KICK','wav:SNARE','wav:HAT']);
+ assert.deepEqual(st.tracks.map(t=>({name:t.name,type:t.type})),[{name:'Bumbo',type:'kick'},{name:'Caixa',type:'snare'},{name:'Chimbal aberto',type:'hat'}]);
+ assert.deepEqual(st.tracks.map(t=>({trimOut:t.trimOut,lazyLoaded:t.lazyLoaded,lazyDuration:t.lazyDuration,hasLazyBlob:t.hasLazyBlob})),[
+  {trimOut:1,lazyLoaded:false,lazyDuration:1,hasLazyBlob:true},
+  {trimOut:1,lazyLoaded:false,lazyDuration:1,hasLazyBlob:true},
+  {trimOut:1,lazyLoaded:false,lazyDuration:1,hasLazyBlob:true}]);
+ assert.deepEqual(e.decoded,[],'a abertura no modo leve não decodifica nenhum WAV');
  assert.equal(e.el('projectName').value,'farol_bateria');
  assert.equal(db.store(PIECES_DB).records.get('latest'),undefined,'a entrega é consumida uma única vez');
  const mrow=db.store(MIDI_DB).records.get('latest');
@@ -248,13 +264,44 @@ test('entrega sem MIDI abre só as peças, sem aviso de correção',async()=>{
  assert.equal(e.el('apsDrumPiecesMidiNotice').hidden,true);
 });
 
-test('falha ao decodificar uma peça desfaz tudo e preserva a entrega',async()=>{
+test('tocar numa peça decodifica só ela, uma única vez',async()=>{
+ const db=database();seedPieces(db);
+ const e=editor(db);
+ await e.receive();
+ await e.load(0);
+ assert.equal(e.decoded.length,1);
+ assert.match(e.decoded[0],/KICK/);
+ let st=e.state();
+ assert.deepEqual(st.tracks.map(t=>t.lazyLoaded),[true,false,false]);
+ assert.equal(st.tracks[0].hasLazyBlob,false,'depois de carregar, a referência ao blob é liberada');
+ await e.load(0);
+ assert.equal(e.decoded.length,1,'a segunda seleção não decodifica de novo');
+ st=e.state();
+ assert.deepEqual(st.tracks.map(t=>t.lazyLoaded),[true,false,false]);
+});
+
+test('falha ao decodificar sob demanda mantém a peça preguiçosa para nova tentativa',async()=>{
  const db=database();seedPieces(db);
  const e=editor(db,{decodeFailure:2});
- await assert.rejects(()=>e.receive(),/Não foi possível ler a peça Caixa/);
+ await e.receive();
+ await e.load(0);
+ await assert.rejects(()=>e.load(1),/Não foi possível carregar a peça Caixa/);
+ const st=e.state();
+ assert.equal(st.tracks.length,3,'nenhuma pista some quando uma carga falha');
+ assert.deepEqual(st.tracks.map(t=>t.lazyLoaded),[true,false,false]);
+ assert.equal(st.tracks[1].hasLazyBlob,true,'o blob fica guardado para tentar de novo');
+});
+
+test('peça inválida na abertura desfaz tudo e preserva a entrega',async()=>{
+ const db=database();seedPieces(db);
+ const row=db.store(PIECES_DB).records.get('latest');
+ row.pieces[1].blob=new Blob(['não é wav'],{type:'audio/wav'});
+ const e=editor(db);
+ await assert.rejects(()=>e.receive(),/Não foi possível identificar a duração da peça Caixa/);
  assert.equal(e.state().tracks.length,0,'rollback: nenhuma pista fica para trás');
  assert.ok(db.store(PIECES_DB).records.get('latest'),'a entrega fica preservada para tentar de novo');
  assert.equal(db.store(MIDI_DB).records.size,0);
+ assert.deepEqual(e.decoded,[],'a abertura não decodifica nem para validar');
 });
 
 test('o MIDI e Sampler carrega os golpes da entrega no piano roll e consome uma vez',async()=>{
