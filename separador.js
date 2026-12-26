@@ -122,6 +122,9 @@ function prefix(){return(resultName||$('song').files[0]?.name||handedFile?.name|
 function showResult(blobsByStem,selected=selectedInstruments()){
  const box=$('result');box.replaceChildren();
  let shown=0;
+ // Modo 6 pistas: guitarra e piano entram no resultado se vieram do serviço,
+ // mesmo que a caixa deles tenha sido desmarcada por restauração de pedido salvo.
+ if(pendingJob?.mode==='6'){selected=[...new Set([...selected,...EXTRA_STEMS.filter(id=>blobsByStem[id])])];}
  selected.forEach(id=>{
   const info=STEM_MAP[id];if(!info||!blobsByStem[id])return;
   shown++;
