@@ -59,6 +59,30 @@ async function decodeFile(ctx,file){
  for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let i=0;i<buf.length;i++)mono[i]+=d[i]/buf.numberOfChannels;}
  return {mono,sr,duration:buf.duration};
 }
+/* A decodificação usa OfflineAudioContext (mesmo padrão do separador,
+ * createDecodeContext em separador.js): o decodeAudioData de um AudioContext
+ * de tempo real pode nunca resolver em navegador sem saída de áudio ou com o
+ * contexto suspenso — foi o travamento de 26/12/2026, com a tela parada em
+ * "Lendo a pista de bateria…" (10%) por 10+ minutos no navegador em nuvem,
+ * enquanto no aparelho do dono a mesma análise concluía. O contexto offline
+ * não depende de aparelho de som nem de gesto, e o PCM decodificado é o
+ * mesmo. O limite de espera abaixo só transforma um travamento patológico
+ * numa mensagem clara, em vez de barra parada para sempre. */
+function createDecodeContext(){
+ if(window.OfflineAudioContext)return new window.OfflineAudioContext(2,44100,44100);
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(!AC)return null;
+ const ctx=new AC({sampleRate:44100});
+ if(ctx.state==='suspended')ctx.resume?.().catch(()=>{});
+ return ctx;
+}
+const DECODE_TIMEOUT_MS=120000;
+function withTimeout(promise,ms,makeError){
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(makeError()),ms);
+  promise.then(v=>{clearTimeout(timer);resolve(v);},e=>{clearTimeout(timer);reject(e);});
+ });
+}
 async function loadKitSamples(ctx,map,neededPieces){
  const decoded={},files=new Set();
  for(const p of neededPieces)for(const f of map[p]?.files||[])files.add(f);
@@ -219,8 +243,9 @@ async function main(){
  baseName=(file.name||'bateria').replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]/gi,'_').slice(0,40)||'bateria';
  try{
   phase('Lendo a pista de bateria…',10);
-  const ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:44100});
-  const {mono,sr}=await decodeFile(ctx,file);
+  const ctx=createDecodeContext();
+  if(!ctx)throw Error('Este navegador não consegue ler arquivos de áudio.');
+  const {mono,sr}=await withTimeout(decodeFile(ctx,file),DECODE_TIMEOUT_MS,()=>Error('A leitura da bateria demorou demais e foi interrompida. Recarregue a página e tente de novo; se continuar, envie a bateria em WAV ou um trecho menor.'));
   phase('Detectando os golpes de cada peça…',30);
   const events=D.analyze(mono,sr,{sensitivity:Number($('sens').value)||60});
   if(!events.length)throw Error('Nenhum golpe foi detectado. Aumente a sensibilidade ou confira se o arquivo é a pista de bateria.');

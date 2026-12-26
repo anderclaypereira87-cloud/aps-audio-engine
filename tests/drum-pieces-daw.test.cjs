@@ -173,7 +173,7 @@ test('os botões novos moram na área de resultados e as versões de cache subir
  const pieces=bateriaHtml.indexOf('id="openPiecesDaw"');
  const midi=bateriaHtml.indexOf('id="openMidiDaw"');
  assert.ok(panel>-1&&zip>panel&&pieces>zip&&midi>pieces,'os botões ficam dentro do painel de resultados, depois dos downloads');
- assert.match(bateriaHtml,/separador-bateria\.js\?v=113/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=114/);
  assert.match(samplerHtml,/midi-sampler\.js\?v=434/);
  assert.match(bateria,/PIECES_DAW_DB='aps-drum-pieces-transfer-v1'/);
  assert.match(dawHtml,/aps-drum-pieces-transfer-v1/);
