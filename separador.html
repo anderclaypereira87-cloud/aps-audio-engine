@@ -1,44 +1,60 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10141e"><title>Separador | APS</title>
 <style>
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#0b1019;color:#f2f2f4;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:480px;margin:auto;padding:24px 16px 60px}.brand{color:#e7c07b;font-weight:800;letter-spacing:.04em;text-align:center;margin-bottom:8px}h1{font-size:26px;margin:0 0 20px;color:#f4d99f;text-align:center}.instruments{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:20px}.inst{border:2px solid #455269;background:#1a1f2b;border-radius:14px;padding:20px 10px;text-align:center;font-size:16px;font-weight:650;cursor:pointer;user-select:none;transition:all .15s}.inst.active{border-color:#e2ba70;background:#3a3329;color:#ffe1a3}.inst input{display:none}
-.filebtn{display:block;width:100%;min-height:90px;border:2px dashed #b99755;border-radius:14px;background:#111724;color:#f4d99f;font-size:17px;font-weight:700;text-align:center;padding:20px 12px;cursor:pointer;margin-bottom:8px;line-height:1.4}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#0b1019;color:#f2f2f4;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}main{max-width:480px;margin:auto;padding:24px 16px 60px}.brand{color:#e7c07b;font-weight:800;letter-spacing:.04em;text-align:center;margin-bottom:8px}h1{font-size:26px;margin:0 0 20px;color:#f4d99f;text-align:center}
+.step{font-size:19px;font-weight:800;color:#ffe1a3;margin:26px 0 10px}.step:first-of-type{margin-top:6px}
+.instruments{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.inst{border:2px solid #455269;background:#1a1f2b;border-radius:14px;padding:16px 10px;text-align:center;font-size:16px;font-weight:650;cursor:pointer;user-select:none}.inst.active{border-color:#e2ba70;background:#3a3329;color:#ffe1a3}.inst input{display:none}
+.filebtn{display:block;width:100%;min-height:90px;border:2px dashed #b99755;border-radius:14px;background:#111724;color:#f4d99f;font-size:17px;font-weight:700;text-align:center;padding:20px 12px;cursor:pointer;line-height:1.4}
 .filebtn.has-file{border-style:solid;border-color:#7dba7d;background:#15201a;color:#b7e0b7}
-button{display:block;width:100%;min-height:60px;border-radius:14px;background:#dcba78;color:#16181d;font-size:18px;font-weight:800;border:0;margin:20px 0;cursor:pointer}button:disabled{opacity:.5;cursor:wait}.progress{height:10px;border-radius:99px;background:#39414d;overflow:hidden}.bar{height:100%;width:0;background:linear-gradient(90deg,#9c7537,#e9c587);transition:width .2s}#phase{min-height:28px;font-size:14px;color:#dbcaab;text-align:center;margin:10px 0}#result{display:grid;gap:12px;margin-top:24px}.resultcard{background:#222a36;border:1px solid #505d6e;border-radius:14px;padding:16px}.resultcard h3{margin:0 0 8px;font-size:16px;color:#ffe1a3}.resultcard .buttons{display:flex;gap:8px}.resultcard button{min-height:44px;font-size:14px;flex:1;margin:0}.actions{display:flex;gap:10px;margin-top:16px}.actions button{flex:1;min-height:52px;font-size:16px}@media(max-width:480px){.instruments{grid-template-columns:1fr}}
+button{display:block;width:100%;min-height:64px;border-radius:14px;background:#dcba78;color:#16181d;font-size:19px;font-weight:800;border:0;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+.progress{height:10px;border-radius:99px;background:#39414d;overflow:hidden;margin-top:16px}.bar{height:100%;width:0;background:linear-gradient(90deg,#9c7537,#e9c587);transition:width .2s}#phase{min-height:28px;font-size:14px;color:#dbcaab;text-align:center;margin:10px 0}
+#result{display:grid;gap:12px;margin-top:16px}.resultcard{background:#222a36;border:1px solid #505d6e;border-radius:14px;padding:16px}.resultcard h3{margin:0 0 8px;font-size:16px;color:#ffe1a3}.resultcard .buttons{display:flex;gap:8px}.resultcard button{min-height:48px;font-size:15px;flex:1;margin:0}
+details{margin-top:28px;border:1px solid #455269;border-radius:14px;padding:12px 14px;background:#141a26}details summary{cursor:pointer;font-weight:700;color:#dbcaab;font-size:15px}
+.smallbtn{min-height:48px;font-size:15px;margin-top:10px}
+.modes{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}.inst small{font-weight:500;font-size:12px;line-height:1.3;display:inline-block}
 </style></head><body><main>
 <div class="brand">APS</div>
 <h1>Separar instrumentos</h1>
 
-<div class="instruments" id="instList">
+<h2 class="step">1. Envie a música</h2>
+<label class="filebtn" id="fileBtn" for="song">＋ Toque aqui para escolher a música<br><small style="font-weight:500;color:#aeb6c5">MP3, WAV, M4A, FLAC</small></label>
+<input id="song" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg" style="position:absolute;left:-9999px;width:1px;height:1px" />
+<div id="apsChosenSong" style="text-align:center;color:#f4d89a;min-height:24px;margin-top:6px;font-size:13px"></div>
+
+<h2 class="step">2. Toque em separar</h2>
+<button id="start" type="button">♫ Separar agora</button>
+<button id="cancel" type="button" disabled class="smallbtn" style="background:#555;color:#f2f2f4">Pausar acompanhamento</button>
+<p id="pendingNote" hidden style="font-size:14px;color:#dbcaab">Seu pedido está salvo neste aparelho. Você pode voltar a esta página e tocar em Continuar separação, sem reenviar a música. Pausar o acompanhamento mantém o pedido na fila do serviço.</p>
+<button id="newSeparation" type="button" hidden class="smallbtn" style="background:#555;color:#f2f2f4">Escolher outra música (o pedido anterior continua no serviço)</button>
+<div class="progress"><div class="bar" id="bar"></div></div>
+<div id="phase" role="status" aria-live="polite">Primeiro escolha a música, no passo 1.</div>
+
+<section id="resultsPanel" hidden>
+ <h2 class="step">3. Ouça e baixe as pistas</h2>
+ <button id="downloadAll" type="button">⬇ Baixar tudo</button>
+ <button id="openDaw" type="button" style="background:#7dba7d;margin-top:10px">Abrir na DAW de gravação</button>
+ <div id="result"></div>
+</section>
+
+<details>
+ <summary>⚙ Avançado — escolher o que separar</summary>
+ <p style="font-size:14px;color:#dbcaab">Quantidade de pistas:</p>
+ <div class="modes" id="modeList">
+  <label class="inst active"><input type="radio" name="sepMode" value="4" checked> 4 pistas<br><small>Voz, Bateria, Baixo e Outros</small></label>
+  <label class="inst"><input type="radio" name="sepMode" value="6"> 6 pistas<br><small>adiciona Guitarra e Piano/Teclado</small></label>
+ </div>
+ <p style="font-size:14px;color:#dbcaab">Por padrão, tudo vem marcado. Desmarque só o que você não quer.</p>
+ <div class="instruments" id="instList">
   <label class="inst active"><input type="checkbox" value="vocals" checked> 🎤 Voz</label>
   <label class="inst active"><input type="checkbox" value="drums" checked> 🥁 Bateria</label>
   <label class="inst active"><input type="checkbox" value="bass" checked> 🎸 Baixo</label>
+  <label class="inst" hidden><input type="checkbox" value="guitar"> 🎵 Guitarra</label>
+  <label class="inst" hidden><input type="checkbox" value="piano"> 🎹 Piano/Teclado</label>
   <label class="inst active"><input type="checkbox" value="other" checked> 🎼 Outros</label>
-</div>
-
-<label class="filebtn" id="fileBtn" for="song">＋ Toque aqui para escolher a música<br><small style="font-weight:500;color:#aeb6c5">MP3, WAV, M4A, FLAC</small></label>
-<input id="song" type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg" style="position:absolute;left:-9999px;width:1px;height:1px" />
-<div id="apsChosenSong" style="text-align:center;color:#f4d89a;min-height:24px;margin-bottom:4px;font-size:13px"></div>
-
-<button id="start" type="button">♫ Separar agora</button>
-<button id="cancel" type="button" disabled style="background:#555;margin-top:8px">Pausar acompanhamento</button>
-<p id="pendingNote" hidden style="font-size:14px;color:#dbcaab">Seu pedido está salvo neste aparelho. Você pode voltar a esta página e tocar em Continuar separação, sem reenviar a música. Pausar o acompanhamento mantém o pedido na fila do serviço.</p>
-<button id="newSeparation" type="button" hidden style="background:#555;font-size:15px;min-height:44px">Escolher outra música (o pedido anterior continua no serviço)</button>
-
-<div class="progress"><div class="bar" id="bar"></div></div>
-<div id="phase" role="status" aria-live="polite">Toque nos instrumentos que quer e escolha a música.</div>
-
-<section id="resultsPanel" hidden>
- <h2 style="text-align:center;color:#f0d49a;margin:24px 0 12px">Resultado</h2>
- <p style="text-align:center;color:#dbcaab;margin:0">Escolha o destino das pistas separadas:</p>
- <div class="actions">
-  <button id="downloadAll" type="button">Baixar no aparelho</button>
-  <button id="openDaw" type="button" style="background:#7dba7d">Abrir na DAW de gravação</button>
  </div>
- <div id="result"></div>
-</section>
+</details>
 </main>
-<script type="module" src="./separador.js?v=453"></script>
+<script type="module" src="./separador.js?v=454"></script>
 <script>
 (function(){
  const list=document.getElementById('instList');

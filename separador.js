@@ -8,8 +8,38 @@ const STEM_MAP={
  vocals:{name:'Voz',icon:'🎤'},
  drums:{name:'Bateria',icon:'🥁'},
  bass:{name:'Baixo',icon:'🎸'},
+ guitar:{name:'Guitarra',icon:'🎵'},
+ piano:{name:'Piano/Teclado',icon:'🎹'},
  other:{name:'Outros',icon:'🎼'}
 };
+// Pistas extras do modo 6 pistas (MVSEP sep_type 20 com add_opt1=2 → htdemucs_6s).
+const EXTRA_STEMS=['guitar','piano'];
+const SEP_MODE_KEY='aps_sep_mode_v1';
+function selectedStemMode(){
+ const radios=document.querySelectorAll?document.querySelectorAll('input[name="sepMode"]'):[];
+ let mode='4';
+ radios.forEach(r=>{if(r.checked&&(r.value==='6'||r.value==='4'))mode=r.value;});
+ return mode;
+}
+function savedStemMode(){
+ try{return localStorage.getItem(SEP_MODE_KEY)==='6'?'6':'4';}catch{return '4';}
+}
+function applyStemMode(mode,{save=false}={}){
+ const m=mode==='6'?'6':'4';
+ if(save){try{localStorage.setItem(SEP_MODE_KEY,m);}catch{}}
+ document.querySelectorAll('input[name="sepMode"]').forEach(r=>{
+  if(r.value!=='4'&&r.value!=='6')return;
+  r.checked=r.value===m;
+  r.closest('label')?.classList.toggle('active',r.checked);
+ });
+ document.querySelectorAll('#instList input').forEach(cb=>{
+  if(!EXTRA_STEMS.includes(cb.value))return;
+  cb.checked=m==='6';
+  const lab=cb.closest('label');
+  if(lab){lab.hidden=m!=='6';lab.classList.toggle('active',cb.checked);}
+ });
+ return m;
+}
 
 function phase(msg,percent,error=false){
  const el=$('phase');if(!el)return;
@@ -22,7 +52,10 @@ function selectedInstruments(){
 function readPendingJob(){
  try{
   const job=JSON.parse(localStorage.getItem(PENDING_JOB_KEY)||'null');
-  if(job&&typeof job.hash==='string'&&job.hash&&typeof job.name==='string'&&Array.isArray(job.instruments)&&job.instruments.length&&job.instruments.every(id=>STEM_MAP[id]))return job;
+  if(job&&typeof job.hash==='string'&&job.hash&&typeof job.name==='string'&&Array.isArray(job.instruments)&&job.instruments.length&&job.instruments.every(id=>STEM_MAP[id])){
+   job.mode=job.mode==='6'||job.mode==='4'?job.mode:(job.instruments.some(id=>EXTRA_STEMS.includes(id))?'6':'4');
+   return job;
+  }
  }catch{}
  return pendingJob;
 }
@@ -46,6 +79,7 @@ function syncControls(){
  $('cancel').disabled=!working;
  $('song').disabled=working||saved||transferring;
  document.querySelectorAll('#instList input').forEach(cb=>{cb.disabled=working||saved||transferring;});
+ document.querySelectorAll('input[name="sepMode"]').forEach(r=>{if(r.value==='4'||r.value==='6')r.disabled=working||saved||transferring;});
  const reset=$('newSeparation');if(reset){reset.hidden=!saved;reset.disabled=working||transferring;reset.textContent=completed?'Escolher outra música':'Escolher outra música (o pedido anterior continua no serviço)';}
  const note=$('pendingNote');if(note){
   note.hidden=!saved;
@@ -110,6 +144,8 @@ function mapStem(name){
  if(n.includes('vocal')||n.includes('voz'))return 'vocals';
  if(n.includes('drum')||n.includes('bateria'))return 'drums';
  if(n.includes('bass')||n.includes('baixo'))return 'bass';
+ if(n.includes('guitar')||n.includes('guitarra'))return 'guitar';
+ if(n.includes('piano')||n.includes('teclado'))return 'piano';
  if(n.includes('other')||n.includes('outro'))return 'other';
  return null;
 }
@@ -122,6 +158,8 @@ async function runCloud(file,{signal}={}){
   const form=new FormData();
   form.append('audiofile',file,file.name);
   form.append('sep_type','20');
+  const mode=selectedStemMode();
+  if(mode==='6')form.append('add_opt1','2'); // htdemucs_6s: 6 pistas (+ guitarra e piano)
   form.append('output_format','0');
   const res=await fetch(PROXY+'/create',{method:'POST',body:form,signal});
   const created=await res.json().catch(()=>({}));
@@ -129,7 +167,7 @@ async function runCloud(file,{signal}={}){
    const msg=created.data?.message||created.message||created.error||(created.errors&&created.errors[0])||'Erro ao enviar';
    throw Error(msg);
   }
-  saved={hash:created.data.hash,name:file.name,instruments:selectedInstruments(),createdAt:Date.now()};
+  saved={hash:created.data.hash,name:file.name,instruments:selectedInstruments(),mode,createdAt:Date.now()};
   rememberJob(saved);
  }
  resultName=saved.name;
@@ -263,6 +301,11 @@ $('openDaw')?.addEventListener('click',openInDaw);
 $('downloadAll')?.addEventListener('click',downloadAll);
 window.addEventListener('pagehide',()=>{stopPreview();activeController?.abort();});
 pendingJob=readPendingJob();
+document.querySelectorAll('input[name="sepMode"]').forEach(r=>{
+ if(r.value!=='4'&&r.value!=='6')return;
+ r.addEventListener?.('change',()=>applyStemMode(r.value,{save:true}));
+});
+applyStemMode(pendingJob?.mode||savedStemMode());
 if(pendingJob){
  resultName=pendingJob.name;
  $('apsChosenSong').textContent=pendingJob.name+' · pedido salvo';
