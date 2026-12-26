@@ -139,6 +139,7 @@ function showResult(blobsByStem,selected=selectedInstruments()){
   return;
  }
  resultBlobs=blobsByStem;
+ syncDrumsButton();
  $('resultsPanel').hidden=false;
  $('resultsPanel').scrollIntoView({behavior:'smooth'});
 }
@@ -260,6 +261,60 @@ async function openInDaw(){
   db?.close();transferring=false;syncControls();$('openDaw').disabled=false;$('downloadAll').disabled=false;
  }
 }
+// Entrega da bateria para a tela de bateria por peça: o blob que o separador já
+// tem em memória é gravado no IndexedDB (mesmo padrão do "Abrir na DAW") e a
+// página separador-bateria.html o consome uma única vez ao abrir. Banco próprio
+// para não se misturar com aps-stems-transfer-v1 (DAW) nem aps-drum-transfer-v1
+// (Drum Sampler → DAW).
+const DRUMS_HANDOFF_DB='aps-drums-handoff-v1';
+const DRUMS_EXTENSIONS={'audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/flac':'flac','audio/mp4':'m4a','audio/ogg':'ogg','audio/webm':'webm'};
+function syncDrumsButton(){
+ const has=!!resultBlobs?.drums;
+ const btn=$('openDrums');if(btn)btn.hidden=!has;
+ const note=$('openDrumsNote');if(note)note.hidden=!has;
+}
+async function openDrumsPieces(){
+ if(!resultBlobs?.drums||transferring)return;
+ transferring=true;syncControls();
+ const btn=$('openDrums');if(btn)btn.disabled=true;
+ $('openDaw').disabled=true;$('downloadAll').disabled=true;
+ phase('Abrindo a bateria por peça…',100);
+ let db;
+ const openTransfer=()=>new Promise((resolve,reject)=>{
+  const r=indexedDB.open(DRUMS_HANDOFF_DB,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sessions'))r.result.createObjectStore('sessions');};
+  r.onsuccess=()=>{const conn=r.result;conn.onversionchange=()=>{try{conn.close();}catch{}};resolve(conn);};
+  r.onerror=()=>reject(r.error);
+  r.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
+ });
+ try{
+  if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática da bateria.');
+  db=await openTransfer();
+  const blob=resultBlobs.drums;
+  const mime=(blob.type||'').split(';')[0].toLowerCase();
+  const ext=DRUMS_EXTENSIONS[mime]||'mp3';
+  const row={id:Date.now()+'-'+Math.random().toString(36).slice(2),name:prefix()+'_bateria.'+ext,type:mime||'audio/mpeg',blob,createdAt:Date.now()};
+  const putRow=()=>new Promise((resolve,reject)=>{
+   const tx=db.transaction('sessions','readwrite');
+   tx.objectStore('sessions').put(row,'latest');
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível salvar a bateria para abrir por peça.'));
+  });
+  try{await putRow();}
+  catch(e){
+   // Se o navegador começou a fechar a conexão antes da escrita, reabre o banco e tenta uma vez.
+   if(!(e&&(e.name==='InvalidStateError'||/connection is closing/i.test(String(e.message||e)))))throw e;
+   try{db.close();}catch{}
+   db=await openTransfer();
+   await putRow();
+  }
+  location.href='./separador-bateria.html?importDrums=1';
+ }catch(e){
+  phase('Não foi possível abrir a bateria por peça: '+(e?.message||'tente novamente.'),undefined,true);
+ }finally{
+  db?.close();transferring=false;syncControls();
+  if(btn)btn.disabled=false;$('openDaw').disabled=false;$('downloadAll').disabled=false;
+ }
+}
 function downloadAll(){
  if(transferring)return;
  const stems=selectedResultStems();
@@ -273,7 +328,7 @@ async function main(){
  const file=$('song').files[0]||handedFile;if(!pendingJob&&!file){phase('Escolha um arquivo de áudio primeiro.',0,true);return;}
  const selected=pendingJob?.instruments||selectedInstruments();if(!selected.length){phase('Selecione pelo menos um instrumento.',0,true);return;}
  const controller=new AbortController();activeController=controller;
- working=true;syncControls();$('resultsPanel').hidden=true;stopPreview();resultBlobs=null;
+ working=true;syncControls();$('resultsPanel').hidden=true;stopPreview();resultBlobs=null;syncDrumsButton();
  try{
   const blobs=await runCloud(file,{signal:controller.signal});
   ensureActive(controller.signal);
@@ -301,6 +356,7 @@ $('newSeparation')?.addEventListener('click',()=>{
  phase('Escolha a música para iniciar outra separação.',0);
 });
 $('openDaw')?.addEventListener('click',openInDaw);
+$('openDrums')?.addEventListener('click',openDrumsPieces);
 $('downloadAll')?.addEventListener('click',downloadAll);
 window.addEventListener('pagehide',()=>{stopPreview();activeController?.abort();});
 pendingJob=readPendingJob();

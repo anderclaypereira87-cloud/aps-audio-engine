@@ -11,6 +11,7 @@ const D=window.APSDrumPieces,K=window.APSDrumKitMap,T=window.APSDrumTimbre;
 let working=false,player=null,outputs=null,midiBlob=null,baseName='bateria';
 let lastCtx=null,lastEvents=null,lastLength=0,lastSr=44100,kitsJson=null;
 let lastDecoded=null,lastKitKey=null,timbres={},currentStyle='natural';
+let handedDrumsFile=null;
 /* Kits que a tela oferece. Para entrar um kit novo (outra marca/estilo), ele precisa
  * existir em kits/kits.json com samples acústicos próprios ou de licença clara —
  * aí é só acrescentar uma linha aqui e um botão na tela. Por decisão do dono, por
@@ -187,7 +188,7 @@ async function renderWithKit(){
 }
 async function main(){
  if(working)return;
- const file=$('drumsFile').files[0];
+ const file=$('drumsFile').files[0]||handedDrumsFile;
  if(!file){phase('Escolha a pista de bateria primeiro.',0,true);return;}
  if(!D||!K||!T){phase('Os módulos da bateria não carregaram. Recarregue a página.',0,true);return;}
  working=true;$('start').disabled=true;$('resultsPanel').hidden=true;stopPreview();outputs=null;
@@ -246,3 +247,87 @@ $('downloadZip')?.addEventListener('click',async()=>{
  phase('ZIP com '+files.length+' arquivos baixado.',100);
 });
 window.addEventListener('pagehide',stopPreview);
+
+/* ---------- Bateria vinda do separador (sem baixar nem reenviar) ----------
+ * O separador grava o blob da bateria em aps-drums-handoff-v1/sessions/latest
+ * e navega para cá com ?importDrums=1. Ao abrir, a pista pendente é carregada
+ * no passo 1, pronta para o "Abrir por peça", e consumida uma única vez.
+ * Sem o parâmetro, a tela funciona como sempre: enviar o arquivo à mão. */
+const DRUMS_HANDOFF_DB='aps-drums-handoff-v1';
+const DRUMS_HANDOFF_MAX_AGE_MS=30*60*1000;
+function wantedDrumsImport(){
+ const params=new URLSearchParams(location.search);
+ if(params.get('importDrums')!=='1')return false;
+ params.delete('importDrums');
+ const qs=params.toString();
+ try{history.replaceState({},'',location.pathname+(qs?'?'+qs:'')+location.hash);}catch{}
+ return true;
+}
+function openDrumsHandoffDb(){
+ return new Promise((resolve,reject)=>{
+  if(!window.indexedDB)return reject(Error('Este navegador não permite a transferência automática.'));
+  const r=indexedDB.open(DRUMS_HANDOFF_DB,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sessions'))r.result.createObjectStore('sessions');};
+  r.onsuccess=()=>resolve(r.result);
+  r.onerror=()=>reject(r.error);
+ });
+}
+async function readDrumsHandoffRow(consume){
+ let db;
+ try{
+  db=await openDrumsHandoffDb();
+  return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('sessions',consume?'readwrite':'readonly');
+   const store=tx.objectStore('sessions');
+   const get=store.get('latest');
+   get.onsuccess=()=>{
+    const row=get.result||null;
+    if(consume&&row)store.delete('latest');
+    resolve(row);
+   };
+   get.onerror=()=>reject(get.error);
+  });
+ }finally{db?.close();}
+}
+function showChosenDrums(file){
+ if(!file)return;
+ $('chosen').textContent=file.name+' · '+(file.size/1048576).toFixed(1)+' MB';
+ const btn=$('fileBtn');
+ btn.classList.add('has-file');
+ btn.innerHTML='✔ '+file.name+'<br><small style="font-weight:500">recebida do separador · toque para trocar</small>';
+}
+function assignDrumsFile(file){
+ handedDrumsFile=file;
+ const picker=$('drumsFile');
+ try{
+  const dt=new DataTransfer();
+  dt.items.add(file);
+  picker.files=dt.files;
+ }catch{}
+ picker.dispatchEvent(new Event('change'));
+ if(!picker.files?.length)showChosenDrums(file);
+}
+async function importDrumsHandoff(){
+ if(!wantedDrumsImport())return;
+ try{
+  const row=await readDrumsHandoffRow(false);
+  if(!row||!row.blob||!(row.blob instanceof Blob)||!row.blob.size){
+   phase('Não encontrei a bateria enviada do separador. Escolha o arquivo manualmente, no passo 1.',0,true);
+   return;
+  }
+  if(row.createdAt&&Date.now()-Number(row.createdAt)>DRUMS_HANDOFF_MAX_AGE_MS){
+   await readDrumsHandoffRow(true);
+   phase('A bateria enviada do separador expirou. Volte ao separador e toque em Abrir bateria por peça de novo.',0,true);
+   return;
+  }
+  const name=row.name||'bateria.mp3';
+  const file=new File([row.blob],name,{type:row.type||row.blob.type||'audio/mpeg'});
+  assignDrumsFile(file);
+  await readDrumsHandoffRow(true);
+  phase('Bateria recebida do separador: '+name+'. Agora toque em Abrir por peça, no passo 2.',0);
+ }catch(e){
+  phase('Não foi possível carregar a bateria do separador. Escolha o arquivo manualmente, no passo 1.',0,true);
+  console.error(e);
+ }
+}
+importDrumsHandoff();
