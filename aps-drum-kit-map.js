@@ -1,4 +1,9 @@
-/* APS Audio Engine · Mapa de kit acústico para a bateria por peça v1.0 (sem DOM; navegador e node).
+/* APS Audio Engine · Mapa de kit acústico para a bateria por peça v1.1 (sem DOM; navegador e node).
+ * v1.1 (bumbo): curva de ganho do render mais cheia no bumbo (expoente 1,15 ×
+ * 1,6 das demais peças — golpe médio de bumbo rendia só ~0,22 de ganho e o som
+ * saía fraco) e teto de 0,99 por pista: se a soma dos golpes passa disso, a
+ * pista inteira desce proporcionalmente (dinâmica interna intacta, sem o clip
+ * que o WAV fazia em ±1; medido antes: pico 1,001–1,006 no bumbo).
  * Liga cada peça detectada por aps-drum-pieces.js às amostras REAIS (gravações de bateria
  * acústica) dos kits do próprio APS: kits/aps-acustico (principal) e kits/aps-studio
  * (complemento das peças que faltam no acústico). NENHUM timbre é sintetizado aqui:
@@ -9,12 +14,14 @@
  *   ladder 1..5, caixa "blend" ladder 1..5): a velocity do golpe escolhe a camada;
  *   dentro da camada, round-robin entre as gravações da mesma camada.
  * - Peça sem camadas: round-robin entre todas as gravações; a velocity vira ganho
- *   (mesma curva do render de aps-drum-pieces.js: (vel/127)^1.6).
+ *   (mesma curva do render de aps-drum-pieces.js: (vel/127)^1.6; no bumbo, ^1.15).
  * - Peça que só existe no kit complementar é marcada como fallback no relatório de lacunas.
  */
 (function(root){
 'use strict';
 const KIT_ORDER=['aps-acustico','aps-studio'];
+/* Ganho do render por velocity e teto por pista (v1.1, ver cabeçalho). */
+const GAIN_EXP={kick:1.15},GAIN_EXP_DEFAULT=1.6,TRACK_CEILING=0.99;
 /* Faixas de velocity por camada nomeada (kits.json: tier). "ladder" = escada 1..N na ordem. */
 const TIER_RANGES={Med:[1,50],Hard_Med:[51,90],Hard:[91,127]};
 
@@ -113,9 +120,14 @@ function renderPieces(events,map,decoded,sr,length,timbres){
   const raw=decoded[pick.file];if(!raw)continue;
   const s=processed(e.piece,pick.file);if(!s)continue;
   const track=tracks[e.piece]=tracks[e.piece]||new Float32Array(length);
-  const g=Math.pow(Math.max(1,Math.min(127,e.velocity||96))/127,1.6),at=Math.round(e.time*sr);
+  const g=Math.pow(Math.max(1,Math.min(127,e.velocity||96))/127,GAIN_EXP[e.piece]||GAIN_EXP_DEFAULT),at=Math.round(e.time*sr);
   for(let i=0;i<s.length&&at+i<length;i++)track[at+i]+=s[i]*g;
   choices.push({time:e.time,piece:e.piece,velocity:e.velocity,file:pick.file,layer:pick.layer});
+ }
+ /* Teto por pista (v1.1): a soma dos golpes não passa de 0,99. */
+ for(const track of Object.values(tracks)){
+  let p=0;for(let i=0;i<track.length;i++){const a=Math.abs(track[i]);if(a>p)p=a;}
+  if(p>TRACK_CEILING){const sc=TRACK_CEILING/p;for(let i=0;i<track.length;i++)track[i]*=sc;}
  }
  return {tracks,choices};
 }
