@@ -157,4 +157,26 @@ fillInst();draw();info();
 window.APSMidiApp={S,newLayer,drawLayers,layersInst,applyQuant,play,stop,draw,curInst,loadSamples,renderWav};
 // vindo da DAW: pista enviada para virar MIDI
 (async()=>{if(!/[?&]import=1/.test(location.search)||!window.indexedDB)return;try{const db=await new Promise((ok,no)=>{const r=indexedDB.open('aps-midi-handoff-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('sessions');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});const v=await new Promise((ok,no)=>{const q=db.transaction('sessions').objectStore('sessions').get('latest');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});db.close();if(v?.blob){const buf=await ac().decodeAudioData(await v.blob.arrayBuffer());await setSource(v.name||'Pista do Estúdio',buf);if(v.bpm){$('bpm').value=Math.round(v.bpm);$('bpm').dataset.user='1';}status('Pista recebida do Estúdio. Escolha o tipo de instrumento e toque em "Transformar em MIDI".');if(v.kind&&['mono','poly','drums'].includes(v.kind)){$('kind').value=v.kind;$('go').click();}}}catch(e){status('Não consegui receber a pista do Estúdio.');}})();
+// vindo da DAW: MIDI da bateria por peça (aps-midi-file-transfer-v1) para corrigir os golpes
+async function apsReceiveDrumPiecesMidi(){
+ if(!/[?&]importMidi=1/.test(location.search)||!window.indexedDB)return;
+ let db;
+ try{
+  db=await new Promise((ok,no)=>{const r=indexedDB.open('aps-midi-file-transfer-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('sessions');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+  const v=await new Promise((ok,no)=>{const q=db.transaction('sessions').objectStore('sessions').get('latest');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});
+  if(!v?.blob){status('Não encontrei o MIDI da bateria. Volte à DAW e toque em “Corrigir golpes no MIDI e Sampler” de novo.');return;}
+  const m=M.parseMidi(new Uint8Array(await v.blob.arrayBuffer()));
+  S.raw=m.notes.map(n=>({start:n.start,end:n.end,midi:n.midi,vel:n.vel}));S.drumsMode=m.drums;
+  $('bpm').value=Math.round(v.bpm||m.bpm);$('bpm').dataset.user='1';
+  S.src={name:v.name||'bateria.mid'};
+  $('srcInfo').textContent='MIDI: '+(v.name||'bateria.mid')+' · '+m.notes.length+' notas'+(m.drums?' (bateria)':'');
+  $('strength').value=0;$('strV').textContent='0%';applyQuant();
+  if(m.drums)$('inst').value='drums:aps-studio';
+  // consome a entrega uma única vez, depois de carregar as notas
+  await new Promise((ok,no)=>{const tx=db.transaction('sessions','readwrite');tx.objectStore('sessions').delete('latest');tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});
+  status('MIDI da bateria carregado: toque num golpe para selecionar e 🗑 Apagar nota remove o golpe errado; toque num espaço vazio para criar um golpe. Depois use “➜ Abrir no Estúdio (DAW)” para levar a bateria corrigida de volta.');
+ }catch(e){status('Não consegui receber o MIDI da bateria: '+(e.message||e));}
+ finally{try{db?.close();}catch{}}
+}
+apsReceiveDrumPiecesMidi();
 })();

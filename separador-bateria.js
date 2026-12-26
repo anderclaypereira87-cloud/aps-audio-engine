@@ -331,3 +331,67 @@ async function importDrumsHandoff(){
  }
 }
 importDrumsHandoff();
+
+/* ---------- Abrir na DAW: peças como pistas + MIDI para corrigir ----------
+ * Os WAVs das peças e o MESMO MIDI do "Baixar MIDI" são gravados juntos num
+ * banco próprio (aps-drum-pieces-transfer-v1, store sessions, chave latest) e
+ * a DAW (daw.html?importDrumPieces=1) consome a entrega uma única vez: cria
+ * uma pista por peça, nomeada, e guarda o MIDI para o botão "Corrigir
+ * golpes" abrir o MIDI e Sampler com os golpes no piano roll. Mesmo padrão
+ * resiliente do separador: só navega depois do commit e, se a conexão
+ * estiver fechando, reabre o banco e tenta uma vez. */
+const PIECES_DAW_DB='aps-drum-pieces-transfer-v1';
+let sendingDaw=false;
+function openPiecesDawDb(){
+ return new Promise((resolve,reject)=>{
+  if(!window.indexedDB)return reject(Error('Este navegador não permite a transferência automática.'));
+  const r=indexedDB.open(PIECES_DAW_DB,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sessions'))r.result.createObjectStore('sessions');};
+  r.onsuccess=()=>{const conn=r.result;conn.onversionchange=()=>{try{conn.close();}catch{}};resolve(conn);};
+  r.onerror=()=>reject(r.error);
+  r.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
+ });
+}
+function piecesDelivery(){
+ const pieces=Object.entries(outputs||{}).map(([piece,blob])=>({id:piece,name:(D.NAMES[piece]||piece)+'.wav',type:'audio/wav',blob}));
+ const midi=midiBlob?{name:baseName+'_bateria.mid',type:'audio/midi',blob:midiBlob}:null;
+ return {pieces,midi};
+}
+async function sendPiecesToDaw(editMidi){
+ if(sendingDaw||!outputs)return;
+ const {pieces,midi}=piecesDelivery();
+ if(!pieces.length){phase('Abra a bateria por peça primeiro.',0,true);return;}
+ sendingDaw=true;
+ const btnP=$('openPiecesDaw'),btnM=$('openMidiDaw');
+ if(btnP)btnP.disabled=true;
+ if(btnM)btnM.disabled=true;
+ phase(editMidi?'Abrindo as peças e o MIDI na DAW…':'Abrindo as peças na DAW…',100);
+ let db;
+ try{
+  db=await openPiecesDawDb();
+  const bpm=Math.max(40,Math.min(240,Number($('bpm').value)||120));
+  const row={id:Date.now()+'-'+Math.random().toString(36).slice(2),name:baseName,bpm,pieces,midi,createdAt:Date.now()};
+  const putRow=()=>new Promise((resolve,reject)=>{
+   const tx=db.transaction('sessions','readwrite');
+   tx.objectStore('sessions').put(row,'latest');
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível salvar as peças para abrir na DAW.'));
+  });
+  try{await putRow();}
+  catch(e){
+   if(!(e&&(e.name==='InvalidStateError'||/connection is closing/i.test(String(e.message||e)))))throw e;
+   try{db.close();}catch{}
+   db=await openPiecesDawDb();
+   await putRow();
+  }
+  location.href='./daw.html?modulo=mixagem&importDrumPieces=1'+(editMidi?'&editMidi=1':'');
+ }catch(e){
+  phase('Não foi possível abrir na DAW: '+(e?.message||'tente novamente.'),undefined,true);
+ }finally{
+  try{db?.close();}catch{}
+  sendingDaw=false;
+  if(btnP)btnP.disabled=false;
+  if(btnM)btnM.disabled=false;
+ }
+}
+$('openPiecesDaw')?.addEventListener('click',()=>sendPiecesToDaw(false));
+$('openMidiDaw')?.addEventListener('click',()=>sendPiecesToDaw(true));

@@ -134,7 +134,7 @@ test('o botão mora dentro do ⚙ Avançado do separador e as versões de cache 
  assert.ok(detailsStart>-1&&btn>detailsStart&&btn<detailsEnd,'o botão precisa estar dentro do <details> do Avançado');
  assert.ok(!separatorHtml.slice(0,detailsStart).includes('openDrums'),'nada do fluxo novo fora do Avançado');
  assert.match(separatorHtml,/separador\.js\?v=456/);
- assert.match(bateriaHtml,/separador-bateria\.js\?v=111/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=112/);
  assert.match(separator,/DRUMS_HANDOFF_DB='aps-drums-handoff-v1'/);
  assert.match(bateria,/DRUMS_HANDOFF_DB='aps-drums-handoff-v1'/);
 });

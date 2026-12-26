@@ -85,7 +85,7 @@ body.aps-workspace .layout #apsTransferNotice.aps-visible:not([hidden]){display:
 <section id="apsScreenTitle" class="aps-screen-title" aria-live="polite"><div><h1>Gravação multitrack</h1><p>Nova pista, microfone, guia de andamento e compasso</p></div><span class="aps-status">Plano Grátis</span></section>
 <div style="padding:12px 15px;border-radius:12px;margin:10px 12px;border:1px solid #c7a168;background:linear-gradient(125deg,#332d22,#142135);color:#f2dfb3;display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap"><strong>🎯 Quantização Profissional</strong><a href="./quantizacao.html?v=1" style="background:#e7be74;color:#171e2a;padding:12px 17px;border-radius:9px;font-weight:900;text-decoration:none">ABRIR EDITOR EXCLUSIVO</a></div>
 <div class="layout">
-<main><div id="apsDrumNotice" hidden style="margin:12px;padding:15px;border-radius:12px;border:1px solid #d9b56a;background:#29241b;color:#f0d5a1"><strong>🥁 Sua bateria está pronta!</strong><p style="margin:5px 0 10px;font-size:12px">Receba o ritmo criado no Drum Sampler como pista de áudio dentro da DAW.</p><button id="apsDrumReceive" type="button" class="primary">＋ Receber bateria na DAW</button></div><div id="apsTransferNotice" hidden style="margin:12px;padding:15px;border-radius:12px;border:1px solid #d9b56a;background:#29241b;color:#f0d5a1"><strong>Pistas separadas prontas para abrir</strong><p style="font-size:12px;margin:5px 0 10px">As faixas abrem automaticamente no estúdio. Se houver uma interrupção, toque abaixo para tentar novamente.</p><button id="apsTransferButton" type="button" style="background:#d9b56a;color:#17191c">＋ Abrir pistas na DAW</button></div>
+<main><div id="apsDrumNotice" hidden style="margin:12px;padding:15px;border-radius:12px;border:1px solid #d9b56a;background:#29241b;color:#f0d5a1"><strong>🥁 Sua bateria está pronta!</strong><p style="margin:5px 0 10px;font-size:12px">Receba o ritmo criado no Drum Sampler como pista de áudio dentro da DAW.</p><button id="apsDrumReceive" type="button" class="primary">＋ Receber bateria na DAW</button></div><div id="apsTransferNotice" hidden style="margin:12px;padding:15px;border-radius:12px;border:1px solid #d9b56a;background:#29241b;color:#f0d5a1"><strong>Pistas separadas prontas para abrir</strong><p style="font-size:12px;margin:5px 0 10px">As faixas abrem automaticamente no estúdio. Se houver uma interrupção, toque abaixo para tentar novamente.</p><button id="apsTransferButton" type="button" style="background:#d9b56a;color:#17191c">＋ Abrir pistas na DAW</button></div><div id="apsDrumPiecesNotice" hidden style="margin:12px;padding:15px;border-radius:12px;border:1px solid #d9b56a;background:#29241b;color:#f0d5a1"><strong>🥁 Peças da bateria prontas para abrir</strong><p style="margin:5px 0 10px;font-size:12px">Cada peça da bateria vira uma pista na DAW. As peças abrem automaticamente; se houver uma interrupção, toque abaixo para tentar novamente.</p><button id="apsDrumPiecesButton" type="button" class="primary">＋ Abrir peças na DAW</button></div><div id="apsDrumPiecesMidiNotice" hidden style="margin:12px;padding:15px;border-radius:12px;border:1px solid #7ea6c9;background:#1d2733;color:#cfe4f7"><strong>🎹 MIDI da bateria recebido</strong><p style="margin:5px 0 10px;font-size:12px">A detecção pode errar golpes: abra o MIDI e Sampler para apagar o golpe errado, criar ou ajustar notas no piano roll e ouvir com o kit. Depois, “Abrir no Estúdio (DAW)” traz a bateria corrigida como pista nova.</p><button id="apsDrumPiecesMidiButton" type="button" class="primary">🎹 Corrigir golpes no MIDI e Sampler</button></div>
 <section class="panel">
  <div class="ph"><div><h1>Estúdio multitrack</h1><p class="sub">Arquivos de até 10 minutos · até 16 pistas, conforme a memória do aparelho</p></div><div class="actions"><button type="button" id="apsNewTrack" class="primary">＋ Nova track</button><button id="importBtn" class="primary">＋ Importar áudio / vídeo</button><a href="./quantizacao.html?v=1" style="display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:10px 15px;border-radius:10px;background:#e4bd76;color:#17202b;font-weight:900;text-decoration:none">🎯 QUANTIZAÇÃO PROFISSIONAL</a><a href="./voice-singer.html" style="display:inline-flex;align-items:center;justify-content:center;padding:10px 14px;border:1px solid #c6a468;border-radius:9px;color:#e9c989;text-decoration:none;font-weight:700">🎙 Voice &amp; Singer</a><button id="demo" class="accent">♫ Demonstração</button><input class="hide" id="file" type="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.aac,.aiff,.aif,.ogg,.opus,.flac,.mp4,.webm,.mov,.mkv,.avi,.wmv,.m4v,.3gp" multiple></div></div>
  <div class="transport"><button id="play" class="primary">▶ Reproduzir</button><button id="stop">■ Parar</button><button id="record" class="record">● Gravar instrumento</button><div class="clock" id="clock">00:00 / 00:00</div><input aria-label="Posição da reprodução" type="range" class="progress" id="seek" min="0" max="1000" value="0"><div class="row grow"><label>BPM <input type="number" id="bpm" value="100" min="40" max="240" class="number"></label><button id="tap" class="mini">Tap tempo</button><button id="apsDetectBPM" class="mini">⌁ Ler BPM da guia</button><label>Compasso <select id="apsTimeSig" class="compact" aria-label="Compasso"><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option><option>5/4</option><option>7/8</option><option>12/8</option></select></label><label class="check"><input type="checkbox" id="metro"> Metrônomo</label><label>🔊 Clique <input type="range" id="apsMetroVolume" min="0" max="100" value="35" step="1" style="width:82px;vertical-align:middle" aria-label="Volume do metrônomo"><span id="apsMetroVolumeText">35%</span></label><label>⏱ Velocidade <select id="apsSpeed" class="compact" aria-label="Velocidade de reprodução"><option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="0.9">0,9×</option><option value="1" selected>1,0×</option><option value="1.1">1,1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="2">2,0×</option></select></label><label class="check"><input type="checkbox" id="loop"> Repetir</label><span class="mut" id="ntrack">0 pistas</span></div></div>
@@ -551,6 +551,75 @@ window.addEventListener('aps:receive-drum-track', async()=>{
 
 
 
+let apsReceivingDrumPieces=false;
+/* Peças da bateria vindas de separador-bateria.html (banco próprio
+   aps-drum-pieces-transfer-v1): uma pista de áudio por peça (até 12),
+   nomeada, e — quando a entrega traz o MIDI da detecção — ele é guardado em
+   aps-midi-file-transfer-v1 para o botão "Corrigir golpes" abrir o
+   MIDI e Sampler com os golpes no piano roll. Mesmo padrão resiliente e de
+   rollback da importação de pistas separadas (apsReceiveStems). */
+const APS_PIECE_TYPES={kick:'kick',snare:'snare',rim:'snare',hat:'hat',open:'hat',tom1:'tom',tom2:'tom',floor:'tom',ride:'hat',crash:'hat',splash:'hat'};
+async function apsReceiveDrumPieces(){
+ if(apsReceivingDrumPieces||!guard())return;
+ if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática.');
+ apsReceivingDrumPieces=true;busy=true;const btn0=$('apsDrumPiecesButton');if(btn0)btn0.disabled=true;
+ const conn={db:null};let before;
+ try{
+  conn.db=await apsOpenDbResilient('aps-drum-pieces-transfer-v1');
+  const row=await apsDbRun(conn,'aps-drum-pieces-transfer-v1',db=>new Promise((resolve,reject)=>{const tx=db.transaction('sessions','readonly');const req=tx.objectStore('sessions').get('latest');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);}));
+  if(!row||!Array.isArray(row.pieces)||row.pieces.length<1||row.pieces.length>12)throw Error('Não encontrei as peças da bateria para abrir. Volte à tela Bateria por peça e toque em Abrir peças na DAW.');
+  if(tracks.length+row.pieces.length>64)throw Error('O mixer aceita no máximo 64 pistas. Remova algumas antes de importar.');
+  const pending=[];let required=memoryBytes();
+  for(const piece of row.pieces){
+   if(!piece.blob?.size||typeof piece.blob.arrayBuffer!=='function')throw Error('Uma das peças da bateria está vazia ou incompleta.');
+   const name=String(piece.name||piece.id||'Peça').replace(/\.[^.]+$/,'');
+   say('Abrindo peça da bateria: '+name+'…');
+   let buf;try{buf=await initAudio().decodeAudioData(await piece.blob.arrayBuffer());}catch{throw Error('Não foi possível ler a peça '+name+'. Volte à tela da bateria por peça para tentar novamente.');}
+   if(!buf.length||!Number.isFinite(buf.duration)||buf.duration>MAX_SECONDS+.01||buf.numberOfChannels<1||buf.numberOfChannels>2)throw Error('A peça '+name+' deve ser mono ou estéreo, com até 10 minutos.');
+   required+=buf.length*buf.numberOfChannels*4;
+   if(required>MAX_BYTES)throw Error('As peças excedem a memória disponível neste aparelho. Abra menos peças por vez.');
+   pending.push({name,buf,type:APS_PIECE_TYPES[piece.id]||D.infer(piece.id||name)});
+  }
+  before={tracks:tracks.slice(),selected,dirty,notes,notesTrack,name:$('projectName').value,saveState:$('saveState').textContent};
+  stopPlayback(true);
+  if(!tracks.length&&row.name)$('projectName').value=String(row.name);
+  for(const piece of pending)addTrack(piece.name,piece.buf,piece.type,{start:0,trimIn:0});
+  await apsDbRun(conn,'aps-drum-pieces-transfer-v1',db=>new Promise((resolve,reject)=>{
+   const tx=db.transaction('sessions','readwrite'),store=tx.objectStore('sessions'),req=store.get('latest');
+   req.onsuccess=()=>{if(req.result?.id===row.id)store.delete('latest');};
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível concluir a transferência das peças.'));
+  }));
+  $('apsDrumPiecesNotice').hidden=true;
+  let midiSaved=false;
+  if(row.midi&&row.midi.blob&&row.midi.blob.size){
+   const mconn={db:null};
+   try{
+    mconn.db=await apsOpenDbResilient('aps-midi-file-transfer-v1');
+    const mrow={id:row.id,name:String(row.midi.name||'bateria.mid'),bpm:row.bpm||0,blob:row.midi.blob,createdAt:Date.now()};
+    await apsDbRun(mconn,'aps-midi-file-transfer-v1',db=>new Promise((resolve,reject)=>{
+     const tx=db.transaction('sessions','readwrite');
+     tx.objectStore('sessions').put(mrow,'latest');
+     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível guardar o MIDI da bateria.'));
+    }));
+    midiSaved=true;
+   }catch(e){console.warn('MIDI da bateria não foi guardado:',e);}
+   finally{try{mconn.db?.close();}catch{}}
+  }
+  const p=new URL(location.href);const editMidi=p.searchParams.has('editMidi');p.searchParams.delete('importDrumPieces');p.searchParams.delete('editMidi');history.replaceState(null,'',p.pathname+p.search+p.hash);
+  if(midiSaved){
+   const notice=$('apsDrumPiecesMidiNotice');
+   if(notice){notice.hidden=false;if(editMidi)notice.scrollIntoView({behavior:'smooth',block:'center'});}
+   say(pending.length+' peças da bateria abertas na DAW. Para corrigir os golpes, toque em “Corrigir golpes no MIDI e Sampler”.');
+  }else{
+   say(pending.length===1?'Peça da bateria aberta na DAW e pronta para editar.':pending.length+' peças da bateria abertas na DAW e prontas para mixar.');
+  }
+ }catch(e){
+  if(before){tracks=before.tracks;selected=before.selected;dirty=before.dirty;notes=before.notes;notesTrack=before.notesTrack;$('projectName').value=before.name;$('saveState').textContent=before.saveState;updateDuration();redraw();selectUI();}
+  throw e;
+ }finally{try{conn.db?.close();}catch{}busy=false;apsReceivingDrumPieces=false;const b=$('apsDrumPiecesButton');if(b)b.disabled=false;}
+}
+window.addEventListener('aps:import-drum-pieces',()=>apsReceiveDrumPieces().catch(report));
+
 window.APSAudioEngine=window.Timbra;
 
 /* Instalação como aplicativo só é oferecida quando o navegador autorizar (HTTPS). */
@@ -772,6 +841,22 @@ initBassIRCatalog();
   // O núcleo lê as pistas e mantém os limites de duração e memória da sessão.
   const event=new CustomEvent('aps:import-transferred-stems');
   window.dispatchEvent(event);
+ });
+})();
+</script>
+<script id="apsDrumPiecesBridge">
+(function(){
+ const params=new URLSearchParams(location.search);
+ const notice=document.getElementById('apsDrumPiecesNotice');
+ if(params.has('importDrumPieces')&&notice){
+  notice.hidden=false;
+  const receive=()=>window.dispatchEvent(new CustomEvent('aps:import-drum-pieces'));
+  if(document.readyState==='complete')receive();else window.addEventListener('load',receive,{once:true});
+ }
+ document.getElementById('apsDrumPiecesButton')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('aps:import-drum-pieces')));
+ document.getElementById('apsDrumPiecesMidiButton')?.addEventListener('click',()=>{
+  // Mesmo gesto do usuário do "Transformar em MIDI": abre o editor em outra aba.
+  window.open('./midi-sampler.html?importMidi=1','_blank');
  });
 })();
 </script>
