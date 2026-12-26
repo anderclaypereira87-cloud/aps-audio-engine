@@ -21,6 +21,7 @@ const TABLE='aps_projects';
 const MAP_KEY='aps-cloud-projects-map-v1'; // localId -> {cloudId, at, size}
 const MAX_BYTES=40*1024*1024;              // teto do arquivo .aps para subir à nuvem
 const SILENT_MIN_MS=5*60*1000;             // autosave: no mínimo 5 min entre envios do mesmo projeto
+const FALLBACK_MS=4000;                    // sem âncora na DAW: espera ela surgir até montar no alternativo
 
 // ---------------- Funções puras (testadas em tests/aps-cloud-projects.test.mjs) ----------------
 function bytesToB64(bytes){
@@ -59,8 +60,19 @@ function readMap(store){
 function writeMap(store,map){
   try{(store||root.localStorage).setItem(MAP_KEY,JSON.stringify(map||{}));}catch{}
 }
-const pure={bytesToB64,b64ToBytes,buildPayload,parsePayload,shouldSyncSilent,readMap,writeMap,
-  TABLE,MAP_KEY,MAX_BYTES,SILENT_MIN_MS};
+// Como montar o painel, a partir do que a página tem (decisão pura, testável):
+// - 'anchor': a seção "Seu projeto" (#projectName) existe → painel logo depois dela.
+// - 'watch' : é a DAW (.layout) mas a âncora ainda não apareceu → observar o DOM;
+//             se ela não surgir, montar no fim de .layout > main (fallback).
+// - 'page'  : página sem a DAW (ex.: projetos.html) → montar já, ao lado da lista local.
+function mountPlan(snap){
+  if(snap&&snap.anchor)return 'anchor';
+  if(snap&&snap.layout)return 'watch';
+  if(snap&&snap.projectsPage)return 'page';
+  return 'watch';
+}
+const pure={bytesToB64,b64ToBytes,buildPayload,parsePayload,shouldSyncSilent,readMap,writeMap,mountPlan,
+  TABLE,MAP_KEY,MAX_BYTES,SILENT_MIN_MS,FALLBACK_MS};
 if(typeof module!=='undefined'&&module.exports){module.exports=pure;return;}
 
 // ---------------- Parte do navegador ----------------
@@ -141,7 +153,7 @@ async function list(){
 async function open(cloudId){
   const s=await session();
   if(!s)throw Error('Entre na sua conta para abrir projetos da nuvem.');
-  if(!root.APSProjects||!root.APSProject)throw Error('Módulo de projetos indisponível.');
+  if(!root.APSProjects)throw Error('Módulo de projetos indisponível.');
   const {data,error}=await s.sb.from(TABLE).select('id,name,data').eq('id',cloudId).single();
   if(error)throw error;
   const payload=parsePayload(data.data);
@@ -153,8 +165,14 @@ async function open(cloudId){
   const rec=await root.APSProjects.put({id:localId||undefined,name:data.name,blob,tracks:payload.tracks||0});
   map[rec.id]={cloudId,at:Date.now(),size:blob.size};
   writeMap(store,map);
-  await root.APSProject.open(rec.id);
   note('Nuvem: “'+data.name+'” aberto neste aparelho.');
+  if(root.APSProject&&root.APSProject.open){
+    await root.APSProject.open(rec.id); // dentro da DAW: abre na sessão atual
+  }else{
+    // Fora da DAW (ex.: projetos.html): o projeto já está neste aparelho;
+    // abre o estúdio já apontando para ele, como o botão "Abrir" da lista local.
+    root.location.href='./daw.html?modulo=mixagem&projeto='+encodeURIComponent(rec.id);
+  }
   return rec;
 }
 
@@ -209,16 +227,32 @@ async function renderList(){
   }
 }
 
-function mount(){
-  if($('apsCloudPanel'))return;
-  const anchor=document.querySelector('#projectName')?.closest('section');
-  if(!anchor||!anchor.parentElement)return;
+// ---------------- Montagem robusta do painel ----------------
+// A montagem antiga desistia em silêncio quando a seção "Seu projeto"
+// (#projectName) não estava no DOM na hora do mount() — e, mesmo com a âncora
+// presente, o Estúdio Pro (aps-daw-pro.js, modo padrão) MOVE a âncora para
+// dentro de #proPanel-projeto no "load" e esconde todo o layout clássico,
+// deixando um painel parado no lugar antigo invisível para sempre.
+// Agora: (1) com âncora, o painel fica logo depois dela e a SEGUE se ela for
+// movida de lugar; (2) sem âncora na DAW, observa o DOM até ela aparecer e,
+// se não aparecer, monta no fim de .layout > main seguindo a aba ativa;
+// (3) fora da DAW (projetos.html), monta ao lado da lista local de projetos.
+let panelSec=null,panelMode=null,anchorClassObs=null,followObs=null,tabObs=null,anchorWatch=null,fallbackTimer=null,placing=false;
+
+function anchorSection(){const inp=document.querySelector('#projectName');return inp?inp.closest('section'):null;}
+
+function buildPanel(){
+  if(panelSec)return panelSec;
   const st=document.createElement('style');
   st.textContent='.aps-cloud-item{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid #333}'+
-    '.aps-cloud-name{flex:1 1 220px;color:#e9e9ed;font-size:.92em}';
+    '.aps-cloud-name{flex:1 1 220px;color:#e9e9ed;font-size:.92em}'+
+    '#apsCloudPanel.card h2{margin:0 0 6px;font-size:17px;color:#f4d89d}'+
+    '#apsCloudPanel.card .sub{color:#b9c5d5;font-size:13px}'+
+    '#apsCloudPanel.card .mut{color:#a8b2c0}';
   document.head.appendChild(st);
   const sec=document.createElement('section');
-  sec.className='panel spacing';sec.id='apsCloudPanel';
+  sec.className=document.querySelector('.layout')?'panel spacing':'card';
+  sec.id='apsCloudPanel';
   sec.innerHTML='<div class="ph"><h2>☁ Projetos na nuvem da sua conta</h2></div><div class="padded">'+
     '<p class="sub" id="apsCloudStatus" aria-live="polite">Conferindo sua conta…</p>'+
     '<div class="exportrow"><a class="button" id="apsCloudLogin" href="./conta.html" style="display:inline-flex;align-items:center;padding:0 12px;border:1px solid #74694c;border-radius:10px;color:#f4d89d;text-decoration:none">Entrar na conta</a>'+
@@ -226,17 +260,111 @@ function mount(){
     '<div id="apsCloudList"></div>'+
     '<p class="sub">O que você salva em “Meus Projetos” estando logado fica guardado também na nuvem, com as pistas e os ajustes. Abra esta mesma conta em outro aparelho e o projeto está aqui para continuar.</p>'+
     '</div>';
-  anchor.insertAdjacentElement('afterend',sec);
+  panelSec=sec;
+  return sec;
+}
+
+function wirePanel(){
+  const btn=$('apsCloudRefresh');
+  if(btn)btn.onclick=()=>{lastNote='';renderList().catch(()=>{});};
+  renderList().catch(()=>{});
+}
+
+function stopAnchorWatch(){if(anchorWatch){anchorWatch.disconnect();anchorWatch=null;}}
+function clearFallbackTimer(){if(fallbackTimer){clearTimeout(fallbackTimer);fallbackTimer=null;}}
+
+// Mantém o painel colado na âncora: se ela mudar de pai (o Estúdio Pro a adota
+// para #proPanel-projeto; o modo clássico a devolve), o painel vai junto.
+function startFollow(anchor,sec){
+  if(followObs||!root.MutationObserver||!document.body)return;
+  followObs=new MutationObserver(()=>{
+    if(placing||!document.contains(anchor))return;
+    if(anchor.nextElementSibling!==sec){
+      placing=true;
+      anchor.insertAdjacentElement('afterend',sec);
+      placing=false;
+    }
+  });
+  followObs.observe(document.body,{childList:true,subtree:true});
+}
+
+function placeAfterAnchor(anchor){
+  const sec=buildPanel();
+  stopAnchorWatch();clearFallbackTimer();
+  if(tabObs){tabObs.disconnect();tabObs=null;}
+  if(anchor.nextElementSibling!==sec)anchor.insertAdjacentElement('afterend',sec);
+  panelMode='anchor';
   // A DAW (apsStudio09JS) esconde todo section.panel de .layout e só mostra o que
   // tem a classe aps-visible, alternada nas abas apenas entre os painéis que já
   // existiam no parse inicial. Este painel nasce depois (script deferred), então
   // ele espelha a visibilidade da âncora "Seu projeto": aparece junto dela, na
-  // aba Projetos, que é onde ele foi desenhado para ficar.
+  // aba Projetos, que é onde ele foi desenhado para ficar. (Dentro do Estúdio
+  // Pro a regra de .layout não se aplica; quem manda é o dock, como na âncora.)
   const syncVis=()=>{sec.classList.toggle('aps-visible',anchor.classList.contains('aps-visible'));};
   syncVis();
-  if(root.MutationObserver)new MutationObserver(syncVis).observe(anchor,{attributes:true,attributeFilter:['class']});
-  $('apsCloudRefresh').onclick=()=>{lastNote='';renderList().catch(()=>{});};
-  renderList().catch(()=>{});
+  if(anchorClassObs)anchorClassObs.disconnect();
+  if(root.MutationObserver){anchorClassObs=new MutationObserver(syncVis);anchorClassObs.observe(anchor,{attributes:true,attributeFilter:['class']});}
+  startFollow(anchor,sec);
+  wirePanel();
+}
+
+// Sem âncora: último painel de .layout > main, visível só na aba "projeto"
+// (a mesma regra das abas: openTab marca aria-current="page" no botão da aba).
+// Fora da DAW: cartão ao lado da lista local (projetos.html), sempre visível.
+function fallbackMount(){
+  if(panelSec&&panelMode)return true;
+  const sec=buildPanel();
+  const main=document.querySelector('.layout > main');
+  if(main){
+    panelMode='daw-fallback';
+    main.appendChild(sec);
+    const syncTab=()=>{
+      const btn=document.querySelector('[data-aps-tab="projeto"]');
+      sec.classList.toggle('aps-visible',!!btn&&btn.getAttribute('aria-current')==='page');
+    };
+    syncTab();
+    if(tabObs)tabObs.disconnect();
+    if(root.MutationObserver){
+      tabObs=new MutationObserver(syncTab);
+      document.querySelectorAll('[data-aps-tab]').forEach(b=>tabObs.observe(b,{attributes:true,attributeFilter:['aria-current']}));
+    }
+    wirePanel();
+    return true;
+  }
+  const driveCard=document.querySelector('.card.drive'),listBox=document.getElementById('list');
+  if(driveCard||listBox){
+    panelMode='page';
+    if(driveCard)driveCard.insertAdjacentElement('afterend',sec);
+    else listBox.before(sec);
+    wirePanel();
+    return true;
+  }
+  return false;
+}
+
+function watchAnchor(){
+  if(anchorWatch||!root.MutationObserver)return;
+  anchorWatch=new MutationObserver(()=>{
+    const a=anchorSection();
+    if(a)placeAfterAnchor(a);
+  });
+  anchorWatch.observe(document.documentElement,{childList:true,subtree:true});
+}
+
+function mount(){
+  if($('apsCloudPanel'))return;
+  const plan=mountPlan({
+    anchor:!!anchorSection(),
+    layout:!!document.querySelector('.layout'),
+    projectsPage:!!(document.querySelector('.card.drive')||document.getElementById('list'))
+  });
+  if(plan==='anchor'){placeAfterAnchor(anchorSection());return;}
+  if(plan==='page'){fallbackMount();return;}
+  // 'watch': a âncora pode surgir com a renderização da página; observa o DOM
+  // e, se ela não vier, monta no local alternativo ao fim da espera.
+  watchAnchor();
+  clearFallbackTimer();
+  fallbackTimer=setTimeout(()=>{fallbackTimer=null;fallbackMount();},FALLBACK_MS);
 }
 
 root.APSCloudProjects={save,list,open,remove,session,mount,note};
