@@ -188,19 +188,30 @@ async function openInDaw(){
  transferring=true;syncControls();$('openDaw').disabled=true;$('downloadAll').disabled=true;
  phase('Abrindo as pistas no estúdio…',100);
  let db;
+ const openTransfer=()=>new Promise((resolve,reject)=>{
+  const r=indexedDB.open('aps-stems-transfer-v1',1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sessions'))r.result.createObjectStore('sessions');};
+  r.onsuccess=()=>{const conn=r.result;conn.onversionchange=()=>{try{conn.close();}catch{}};resolve(conn);};
+  r.onerror=()=>reject(r.error);
+  r.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
+ });
  try{
   if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática das pistas.');
-  db=await new Promise((resolve,reject)=>{
-   const r=indexedDB.open('aps-stems-transfer-v1',1);
-   r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sessions'))r.result.createObjectStore('sessions');};
-   r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
-  });
+  db=await openTransfer();
   const row={id:Date.now()+'-'+Math.random().toString(36).slice(2),name:(resultName||prefix()).replace(/\.[^.]+$/,''),stems,createdAt:Date.now()};
-  await new Promise((resolve,reject)=>{
+  const putRow=()=>new Promise((resolve,reject)=>{
    const tx=db.transaction('sessions','readwrite');
    tx.objectStore('sessions').put(row,'latest');
    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível salvar as pistas para abrir no estúdio.'));
   });
+  try{await putRow();}
+  catch(e){
+   // Se o navegador começou a fechar a conexão antes da escrita, reabre o banco e tenta uma vez.
+   if(!(e&&(e.name==='InvalidStateError'||/connection is closing/i.test(String(e.message||e)))))throw e;
+   try{db.close();}catch{}
+   db=await openTransfer();
+   await putRow();
+  }
   location.href='./daw.html?modulo=gravacao&importStems=1&v=451';
  }catch(e){
   phase('Não foi possível abrir as pistas na DAW: '+(e?.message||'tente novamente.'),undefined,true);

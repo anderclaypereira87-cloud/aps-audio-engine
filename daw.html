@@ -441,18 +441,51 @@ if(/^https?:$/.test(location.protocol)){const link=document.createElement('link'
 window.Timbra={version:'0.5.0',getState:()=>({tracks:tracks.map(t=>({name:t.name,type:t.type,duration:t.buf.duration,start:t.start,mute:t.mute,solo:t.solo,gain:t.gain})),duration:total,playing,recording,access:'free',unlimited:true,used:0,dirty,video:!!videoFile,engine:!!engine}),renderPreview:async()=>{if(!tracks.length)throw Error('Sem pistas');const out=await renderMix();let peak=0,energy=0;const d=out.getChannelData(0);for(const x of d){peak=Math.max(peak,Math.abs(x));energy+=x*x;}return {length:out.length,rate:out.sampleRate,duration:out.duration,peak,rms:Math.sqrt(energy/d.length)};}};
 
 let apsReceivingStems=false;
+/* Transferência de pistas via IndexedDB (banco compartilhado entre páginas do APS).
+   A importação mantém UMA conexão aberta durante a leitura e toda a decodificação
+   das pistas, mas o navegador pode começar a fechar essa conexão no meio do
+   caminho (versionchange de outra página/aba do APS, reinício do serviço de
+   armazenamento, congelamento da aba). Quando isso acontece, criar a transação
+   seguinte lança "The database connection is closing" e a importação inteira se
+   perdia. Correção: a conexão marca a si mesma como morta
+   (onversionchange/onclose) e toda operação passa por apsDbRun(), que reabre o
+   banco e repete a operação UMA vez se a conexão tiver morrido. Erros de
+   verdade (codec, memória, armazenamento cheio) NÃO são repetidos: mantêm o
+   comportamento anterior (rollback das pistas e transferência preservada). */
+function apsConnClosing(e){return !!e&&(e.name==='InvalidStateError'||/connection is closing/i.test(String(e.message||e)));}
+function apsOpenDbResilient(name){
+ return new Promise((resolve,reject)=>{
+  if(!window.indexedDB){reject(Error('Este navegador não permite a transferência automática.'));return;}
+  const request=indexedDB.open(name,1);
+  request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('sessions'))request.result.createObjectStore('sessions');};
+  request.onsuccess=()=>{
+   const conn=request.result;
+   conn.onversionchange=()=>{conn.__apsStale=true;try{conn.close();}catch{}};
+   conn.onclose=()=>{conn.__apsStale=true;};
+   resolve(conn);
+  };
+  request.onerror=()=>reject(request.error);
+  request.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
+ });
+}
+async function apsDbRun(conn,name,work){
+ for(let attempt=0;;attempt++){
+  if(!conn.db||conn.db.__apsStale)conn.db=await apsOpenDbResilient(name);
+  try{return await work(conn.db);}
+  catch(e){
+   if(attempt===0&&(apsConnClosing(e)||(conn.db&&conn.db.__apsStale))){try{conn.db.close();}catch{}conn.db=null;continue;}
+   throw e;
+  }
+ }
+}
 async function apsReceiveStems(){
  if(apsReceivingStems||!guard())return;
  if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática.');
  apsReceivingStems=true;busy=true;$('apsTransferButton').disabled=true;
- let db,before;
+ const conn={db:null};let before;
  try{
-  db=await new Promise((resolve,reject)=>{
-   const request=indexedDB.open('aps-stems-transfer-v1',1);
-   request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('sessions'))request.result.createObjectStore('sessions');};
-   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
-  });
-  const row=await new Promise((resolve,reject)=>{const tx=db.transaction('sessions','readonly');const req=tx.objectStore('sessions').get('latest');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+  conn.db=await apsOpenDbResilient('aps-stems-transfer-v1');
+  const row=await apsDbRun(conn,'aps-stems-transfer-v1',db=>new Promise((resolve,reject)=>{const tx=db.transaction('sessions','readonly');const req=tx.objectStore('sessions').get('latest');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);}));
   if(!row||!Array.isArray(row.stems)||row.stems.length<1||row.stems.length>6)throw Error('Não encontrei pistas separadas para abrir. Volte ao separador e toque em Abrir na DAW.');
   if(tracks.length+row.stems.length>64)throw Error('O mixer aceita no máximo 64 pistas. Remova algumas antes de importar.');
   const pending=[];let required=memoryBytes();
@@ -470,18 +503,18 @@ async function apsReceiveStems(){
   stopPlayback(true);
   if(!tracks.length&&row.name)$('projectName').value=String(row.name);
   for(const stem of pending)addTrack(stem.name,stem.buf,stem.type,{start:0,trimIn:0});
-  await new Promise((resolve,reject)=>{
+  await apsDbRun(conn,'aps-stems-transfer-v1',db=>new Promise((resolve,reject)=>{
    const tx=db.transaction('sessions','readwrite'),store=tx.objectStore('sessions'),req=store.get('latest');
    req.onsuccess=()=>{if(req.result?.id===row.id)store.delete('latest');};
    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível concluir a transferência das pistas.'));
-  });
+  }));
   $('apsTransferNotice').hidden=true;
   const p=new URL(location.href);p.searchParams.delete('importStems');history.replaceState(null,'',p.pathname+p.search+p.hash);
   say(pending.length===1?'Pista aberta na DAW e pronta para editar.':pending.length+' pistas abertas na DAW e prontas para mixar.');
  }catch(e){
   if(before){tracks=before.tracks;selected=before.selected;dirty=before.dirty;notes=before.notes;notesTrack=before.notesTrack;$('projectName').value=before.name;$('saveState').textContent=before.saveState;updateDuration();redraw();selectUI();}
   throw e;
- }finally{db?.close();busy=false;apsReceivingStems=false;$('apsTransferButton').disabled=false;}
+ }finally{try{conn.db?.close();}catch{}busy=false;apsReceivingStems=false;$('apsTransferButton').disabled=false;}
 }
 window.addEventListener('aps:import-transferred-stems',()=>apsReceiveStems().catch(report));
 async function apsImportMediaTransfer(file){
@@ -503,18 +536,17 @@ async function apsImportMediaTransfer(file){
 window.addEventListener('aps:import-media-file', e=>apsImportMediaTransfer(e.detail).catch(report));
 window.addEventListener('aps:daw-video-ready', e=>(async()=>{const result=e.detail;if(!result?.file)return;if(videoFile&&!await confirmAction('Substituir vídeo?','O vídeo atual será trocado pelo vídeo desta tomada. As pistas WAV serão preservadas.'))return;await setVideo(result.file);videoOffset=Math.max(-300,Math.min(300,Number(result.offset)||0));$('videoOffset').value=videoOffset.toFixed(3);say('Vídeo inserido na DAW. Confira o alinhamento e ajuste o início se necessário.');})().catch(report));
 window.addEventListener('aps:receive-drum-track', async()=>{
- let db=null;
+ const conn={db:null};
  try {
-  const req=indexedDB.open('aps-drum-transfer-v1',1);
-  db=await new Promise((resolve,reject)=>{req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
-  const row=await new Promise((resolve,reject)=>{const tx=db.transaction('sessions','readonly');const r=tx.objectStore('sessions').get('latest');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  conn.db=await apsOpenDbResilient('aps-drum-transfer-v1');
+  const row=await apsDbRun(conn,'aps-drum-transfer-v1',db=>new Promise((resolve,reject)=>{const tx=db.transaction('sessions','readonly');const r=tx.objectStore('sessions').get('latest');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);}));
   if(!row||!row.blob)throw Error('Nenhuma bateria pronta. Volte ao Drum Sampler e toque em Enviar à DAW.');
   const name=row.name||'APS Bateria.wav';
   await importFiles([new File([row.blob],name,{type:'audio/wav'})]);
-  const tx=db.transaction('sessions','readwrite');tx.objectStore('sessions').delete('latest');
+  await apsDbRun(conn,'aps-drum-transfer-v1',db=>{db.transaction('sessions','readwrite').objectStore('sessions').delete('latest');});
   $('apsDrumNotice').hidden=true;
   say('Bateria recebida como nova pista. Escolha Mixagem para ajustar o volume e os efeitos.');
- }catch(e){report(e);}finally{db?.close();}
+ }catch(e){report(e);}finally{try{conn.db?.close();}catch{}}
 });
 
 
