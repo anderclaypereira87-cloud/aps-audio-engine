@@ -13,6 +13,9 @@ import {
   REF_NOTICE,
   normalizeMime,
   sanitizeDesc,
+  cleanLetra,
+  sanitizeVoz,
+  ANALYZE_PROMPT,
   composeReferenceUserPrompt,
   parseFidelidade,
   parseDireitos,
@@ -74,7 +77,7 @@ test('wavDurationSeconds lê um WAV PCM curto', () => {
   assert.equal(wavDurationSeconds(new Uint8Array([1, 2, 3])), null);
 });
 
-test('sanitizeDesc limpa campos e ignora letra se vier na resposta', () => {
+test('sanitizeDesc limpa campos e mantém a letra do trecho e a voz (contrato novo)', () => {
   const desc = sanitizeDesc({
     genero: '  Forró pé de serra  ',
     bpm: 98.4,
@@ -86,10 +89,11 @@ test('sanitizeDesc limpa campos e ignora letra se vier na resposta', () => {
     groove: 'xote marcado no 2 e no 4',
     contornoMelodia: 'frases curtas ascendentes',
     caracterMix: 'sanfona na frente, grave da zabumba presente',
-    resumo: 'Forró instrumental com sanfona e zabumba, andamento dançante.',
+    resumo: 'Forró cantado com sanfona e zabumba, andamento dançante.',
     eMusica: true,
-    letra: 'não deve aparecer',
-    lyrics: 'também não'
+    letra: '  Eu vou  dançar  \nno salão do meu bem\n\n\nAté o sol raiar  ',
+    voz: 'Feminina',
+    lyrics: 'chave em inglês não entra'
   });
   assert.equal(desc.genero, 'Forró pé de serra');
   assert.equal(desc.bpm, 98);
@@ -98,8 +102,63 @@ test('sanitizeDesc limpa campos e ignora letra se vier na resposta', () => {
   assert.equal(desc.groove, 'xote marcado no 2 e no 4');
   assert.equal(desc.caracterMix, 'sanfona na frente, grave da zabumba presente');
   assert.equal(desc.eMusica, true);
-  assert.equal('letra' in desc, false);
+  // A letra do trecho é mantida, com as quebras de linha e os espaços apertados.
+  assert.equal(desc.letra, 'Eu vou dançar\nno salão do meu bem\n\nAté o sol raiar');
+  assert.equal(desc.voz, 'feminina');
   assert.equal('lyrics' in desc, false);
+});
+
+test('sanitizeVoz normaliza para a lista fechada e cleanLetra preserva as linhas', () => {
+  assert.equal(sanitizeVoz('masculina'), 'masculina');
+  assert.equal(sanitizeVoz(' Masculino '), 'masculina');
+  assert.equal(sanitizeVoz('FEMININA'), 'feminina');
+  assert.equal(sanitizeVoz('uma mulher cantando'), 'feminina');
+  assert.equal(sanitizeVoz('dueto'), 'dueto');
+  assert.equal(sanitizeVoz('vozes masculina e feminina'), 'dueto');
+  assert.equal(sanitizeVoz('coral de igreja'), 'coro');
+  assert.equal(sanitizeVoz('instrumental'), 'sem-voz');
+  assert.equal(sanitizeVoz('sem voz cantada'), 'sem-voz');
+  assert.equal(sanitizeVoz('robô espacial'), null);
+  assert.equal(sanitizeVoz(''), null);
+  assert.equal(sanitizeVoz(undefined), null);
+  assert.equal(cleanLetra('linha um\r\nlinha  dois'), 'linha um\nlinha dois');
+  assert.equal(cleanLetra('   \n  \n'), '');
+  assert.equal(cleanLetra(null), '');
+  const instrumental = sanitizeDesc({ eMusica: true, resumo: 'Forró instrumental com sanfona e zabumba bem marcados.', letra: null, voz: 'sem-voz' });
+  assert.equal(instrumental.letra, null);
+  assert.equal(instrumental.voz, 'sem-voz');
+});
+
+test('o prompt de análise pede a letra do trecho e o tipo de voz', () => {
+  assert.match(ANALYZE_PROMPT, /"letra": string\|null/);
+  assert.match(ANALYZE_PROMPT, /"voz": string/);
+  assert.match(ANALYZE_PROMPT, /transcreva fielmente/i);
+  assert.match(ANALYZE_PROMPT, /só do trecho ouvido/i);
+  assert.match(ANALYZE_PROMPT, /"masculina".*"feminina".*"dueto".*"coro".*"sem-voz"/);
+  assert.doesNotMatch(ANALYZE_PROMPT, /Não transcreva/);
+});
+
+test('a voz entra no pedido ao Lyria; a letra transcrita, não', () => {
+  const base = {
+    genero: 'forró', bpm: 100, tom: 'G major', clima: 'festeiro',
+    instrumentos: ['sanfona', 'zabumba'], estrutura: 'intro e refrão',
+    acordes: 'I-V-vi-IV', groove: 'xote no 2 e no 4',
+    resumo: 'Forró cantado, dançante, com sanfona na frente e voz bem presente.',
+    eMusica: true,
+    letra: 'LINHA SECRETA DA LETRA TRANSCRITA\nsegunda linha da letra'
+  };
+  const fem = composeReferenceUserPrompt({ ...base, voz: 'feminina' }, '', 'alta');
+  assert.match(fem, /Voz de quem canta na referência: feminina/);
+  assert.match(fem, /voz feminina/);
+  const masc = composeReferenceUserPrompt({ ...base, voz: 'masculina' }, '', 'media');
+  assert.match(masc, /Voz de quem canta na referência: masculina/);
+  const dueto = composeReferenceUserPrompt({ ...base, voz: 'dueto' }, '', 'baixa');
+  assert.match(dueto, /dueto de homem e mulher/i);
+  const inst = composeReferenceUserPrompt({ ...base, voz: 'sem-voz', letra: null }, '', 'alta');
+  assert.match(inst, /não tem voz cantada/i);
+  for (const p of [fem, masc, dueto, inst]) {
+    assert.doesNotMatch(p, /LINHA SECRETA DA LETRA TRANSCRITA/);
+  }
 });
 
 test('sanitizeDesc rejeita bpm impossível e marca áudio que não é música', () => {
@@ -297,22 +356,63 @@ test('o trecho preparado é WAV mono curto e leve, pronto para a rota', () => {
   assert.equal(view.getUint32(24, true), REF_CLIP_RATE);
 });
 
+// --- Exibição no front: voz e letra do trecho -------------------------------
+const refdescMatch = client.match(/\/\/ \[refdesc:inicio\]([\s\S]*?)\/\/ \[refdesc:fim\]/);
+assert.ok(refdescMatch, 'bloco [refdesc] presente em aps-lyria.js');
+const { vozRotulo, descRows } =
+  new Function(refdescMatch[1] + '\nreturn { vozRotulo, descRows };')();
+
+test('a tela mostra o tipo de voz e a letra do trecho analisado', () => {
+  const cantada = {
+    genero: 'MPB', bpm: 84, tom: 'A minor', clima: 'intimista',
+    instrumentos: ['violão', 'voz'], estrutura: 'verso e refrão', acordes: 'i-VI-III-VII',
+    groove: 'dedilhado calmo', caracterMix: 'voz na frente',
+    resumo: 'Canção intimista de violão e voz, com refrão marcante e clima acolhedor.',
+    eMusica: true, letra: 'Na varanda da casa amarela\nmora o vento e a saudade', voz: 'feminina'
+  };
+  const rows = Object.fromEntries(descRows(cantada));
+  assert.equal(rows['Voz'], 'Feminina');
+  assert.equal(vozRotulo('masculina'), 'Masculina');
+  assert.equal(vozRotulo('dueto'), 'Dueto (homem e mulher)');
+  assert.equal(vozRotulo('coro'), 'Coro / várias vozes');
+  assert.equal(vozRotulo('sem-voz'), 'Sem voz cantada (instrumental)');
+  assert.equal(vozRotulo('desconhecida'), '');
+  const instRows = Object.fromEntries(descRows({ ...cantada, letra: null, voz: 'sem-voz' }));
+  assert.equal(instRows['Voz'], 'Sem voz cantada (instrumental)');
+  // A página tem o bloco da letra, rotulado como o trecho analisado.
+  assert.match(html, /id="refLetraBox"/);
+  assert.match(html, /id="refLetra"/);
+  assert.match(html, /Letra do trecho analisado/);
+  assert.match(html, /não é a letra da música inteira/);
+  assert.match(client, /\$\('refLetra'\)\.textContent = letra/);
+  assert.match(client, /\$\('refLetraBox'\)\.hidden = !letra/);
+});
+
 // --- Rota /referencia com Gemini e KV simulados -----------------------------
 const realFetch = globalThis.fetch;
 let geminiBodies = [];
+let geminiGenTexts = [];
+let mockDesc = null;
+const DEFAULT_DESC = {
+  genero: 'Forró pé de serra', bpm: 98, tom: 'Sol maior', clima: 'festeiro',
+  instrumentos: ['sanfona', 'zabumba', 'triângulo'],
+  estrutura: 'intro e refrão', acordes: 'I-V-vi-IV', groove: 'xote no 2 e no 4',
+  contornoMelodia: 'frases curtas na sanfona', caracterMix: 'sanfona na frente',
+  resumo: 'Forró pé de serra instrumental, dançante, com sanfona na frente.', eMusica: true
+};
 before(() => {
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     if (u.includes('generativelanguage.googleapis.com')) {
-      geminiBodies.push(JSON.parse(opts.body));
-      const desc = {
-        genero: 'Forró pé de serra', bpm: 98, tom: 'Sol maior', clima: 'festeiro',
-        instrumentos: ['sanfona', 'zabumba', 'triângulo'],
-        estrutura: 'intro e refrão', acordes: 'I-V-vi-IV', groove: 'xote no 2 e no 4',
-        contornoMelodia: 'frases curtas na sanfona', caracterMix: 'sanfona na frente',
-        resumo: 'Forró pé de serra instrumental, dançante, com sanfona na frente.', eMusica: true
-      };
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(desc) }] } }] });
+      const body = JSON.parse(opts.body);
+      // Geração (Lyria) pede áudio; análise pede JSON.
+      if (body.generationConfig?.responseModalities) {
+        geminiGenTexts.push(body.contents?.[0]?.parts?.map((p) => p.text || '').join('\n') || '');
+        const b64 = Buffer.from(new Uint8Array(4096).fill(7)).toString('base64');
+        return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/mpeg', data: b64 } }] } }] });
+      }
+      geminiBodies.push(body);
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(mockDesc || DEFAULT_DESC) }] } }] });
     }
     throw new Error('fetch inesperado: ' + u);
   };
@@ -389,4 +489,85 @@ test('rota: teto diário de 15 análises de referência continua valendo', async
   const data = await res.json();
   assert.equal(res.status, 429);
   assert.match(data.error, /Limite diário de 15/);
+});
+
+// --- Letra do trecho e tipo de voz na análise -------------------------------
+const DESC_CANTADA = {
+  genero: 'Sertanejo universitário', bpm: 96, tom: 'G major', clima: 'animado',
+  instrumentos: ['violão', 'sanfona', 'voz'], estrutura: 'verso e refrão',
+  acordes: 'I-V-vi-IV', groove: 'batida marcada', contornoMelodia: 'refrão repetitivo',
+  caracterMix: 'voz na frente',
+  resumo: 'Sertanejo cantado com violão e sanfona, refrão marcante e clima de festa.',
+  eMusica: true
+};
+
+async function analisaCom(descSimulada) {
+  mockDesc = descSimulada;
+  try {
+    const res = await worker.fetch(reqReferencia(pcmWav(30), 30), makeRefEnv());
+    return { res, data: await res.json() };
+  } finally {
+    mockDesc = null;
+  }
+}
+
+test('rota: referência cantada por homem devolve a letra do trecho e voz masculina', async () => {
+  const { res, data } = await analisaCom({
+    ...DESC_CANTADA,
+    letra: 'Na estrada do interior\nmeu coração ficou',
+    voz: 'masculina'
+  });
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.descricao.voz, 'masculina');
+  assert.equal(data.descricao.letra, 'Na estrada do interior\nmeu coração ficou');
+});
+
+test('rota: referência cantada por mulher devolve a letra do trecho e voz feminina', async () => {
+  const { res, data } = await analisaCom({
+    ...DESC_CANTADA,
+    letra: 'Flor do campo, flor menina\nchega mais, chega pertinho',
+    voz: 'feminina'
+  });
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.descricao.voz, 'feminina');
+  assert.equal(data.descricao.letra, 'Flor do campo, flor menina\nchega mais, chega pertinho');
+});
+
+test('rota: referência instrumental devolve letra nula e voz sem-voz', async () => {
+  const { res, data } = await analisaCom({ ...DEFAULT_DESC, letra: null, voz: 'sem-voz' });
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(data.descricao.voz, 'sem-voz');
+  assert.equal(data.descricao.letra, null);
+});
+
+test('rota /gerar: a voz da referência guia a música nova e a letra transcrita fica fora do pedido', async () => {
+  geminiGenTexts = [];
+  const referencia = {
+    ...DESC_CANTADA,
+    letra: 'LINHA QUE NAO PODE IR PARA O PEDIDO\nsegunda linha da letra do trecho',
+    voz: 'feminina'
+  };
+  const req = new Request('https://aps-lyria.aps-audio.workers.dev/gerar', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://apsaudio.com.br',
+      'X-Forwarded-For': '10.2.0.' + (++ipSeq)
+    },
+    body: JSON.stringify({
+      prompt: '', estilo: 'livre', letra: '', modo: 'clip',
+      fidelidade: 'alta', direitos: true, referencia
+    })
+  });
+  const res = await worker.fetch(req, makeRefEnv());
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(geminiGenTexts.length, 1);
+  assert.match(geminiGenTexts[0], /Voz de quem canta na referência: feminina/);
+  assert.match(geminiGenTexts[0], /voz feminina/);
+  assert.doesNotMatch(geminiGenTexts[0], /LINHA QUE NAO PODE IR PARA O PEDIDO/);
 });
