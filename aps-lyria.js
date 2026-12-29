@@ -112,16 +112,34 @@ function clearReference(keepStatus) {
   $('refPreview').removeAttribute('src');
   $('refResult').hidden = true;
   $('refDesc').replaceChildren();
+  $('refLetraBox').hidden = true;
+  $('refLetra').textContent = '';
   $('analisarRef').disabled = true;
   revokeRefPreview();
   if (!keepStatus) setStatus('A referência foi removida. Você pode criar uma música só com o texto, ou enviar outro áudio.');
 }
 
-function showDescription(desc) {
-  const rows = [
+// [refdesc:inicio]
+// Linhas da descrição da referência e o rótulo da voz: funções puras, para a
+// tela e os testes montarem exatamente a mesma visão que a pessoa vê.
+const VOZ_ROTULOS = {
+  masculina: 'Masculina',
+  feminina: 'Feminina',
+  dueto: 'Dueto (homem e mulher)',
+  coro: 'Coro / várias vozes',
+  'sem-voz': 'Sem voz cantada (instrumental)'
+};
+
+function vozRotulo(voz) {
+  return VOZ_ROTULOS[voz] || '';
+}
+
+function descRows(desc) {
+  return [
     ['Gênero', desc.genero],
     ['Andamento', desc.bpm ? desc.bpm + ' BPM' : ''],
     ['Tom ou clima', [desc.tom, desc.clima].filter(Boolean).join(' · ')],
+    ['Voz', vozRotulo(desc.voz)],
     ['Instrumentos', Array.isArray(desc.instrumentos) ? desc.instrumentos.join(', ') : ''],
     ['Estrutura', desc.estrutura],
     ['Harmonia', desc.acordes],
@@ -129,9 +147,13 @@ function showDescription(desc) {
     ['Mixagem', desc.caracterMix],
     ['Resumo', desc.resumo]
   ];
+}
+// [refdesc:fim]
+
+function showDescription(desc) {
   const dl = $('refDesc');
   dl.replaceChildren();
-  for (const [label, value] of rows) {
+  for (const [label, value] of descRows(desc)) {
     if (!value) continue;
     const dt = document.createElement('dt');
     dt.textContent = label;
@@ -139,6 +161,11 @@ function showDescription(desc) {
     dd.textContent = value;
     dl.append(dt, dd);
   }
+  // A letra é a do trecho que a IA ouviu para analisar (o rótulo na página
+  // diz isso); sem letra audível, o bloco fica escondido.
+  const letra = String(desc.letra || '').trim();
+  $('refLetra').textContent = letra;
+  $('refLetraBox').hidden = !letra;
   $('refResult').hidden = false;
 }
 
@@ -244,6 +271,8 @@ function loadRefFile(file) {
   refDesc = null;
   $('refResult').hidden = true;
   $('refDesc').replaceChildren();
+  $('refLetraBox').hidden = true;
+  $('refLetra').textContent = '';
   if (!file) {
     clearReference(true);
     setStatus('O limite do estúdio é de 20 músicas por dia. A referência, no plano premium, analisa no máximo 15 gravações por dia.');

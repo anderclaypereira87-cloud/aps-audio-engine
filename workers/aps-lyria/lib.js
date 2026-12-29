@@ -57,19 +57,21 @@ const EXT_MAP = {
 };
 const ANALYZE_PROMPT = [
   'Ouça este áudio. Pode ser uma gravação ou uma exportação de estúdio.',
-  'Descreva só o estilo musical com o máximo de precisão técnica.',
-  'Não transcreva nem cite letra. Não nomeie nem imite artistas reais.',
+  'Descreva o estilo musical com o máximo de precisão técnica.',
+  'Não nomeie nem imite artistas reais.',
   'Não identifique obras protegidas de terceiros nem recites melodias reconhecíveis de hits.',
   'Responda APENAS um JSON com estas chaves:',
-  '{"genero": string|null, "bpm": number|null, "tom": string|null, "clima": string|null, "instrumentos": string[], "estrutura": string|null, "acordes": string|null, "groove": string|null, "contornoMelodia": string|null, "caracterMix": string|null, "resumo": string, "eMusica": boolean}',
+  '{"genero": string|null, "bpm": number|null, "tom": string|null, "clima": string|null, "instrumentos": string[], "estrutura": string|null, "acordes": string|null, "groove": string|null, "contornoMelodia": string|null, "caracterMix": string|null, "resumo": string, "eMusica": boolean, "letra": string|null, "voz": string}',
   'bpm: andamento numérico o mais exato possível (40 a 300).',
   'tom: tonalidade e modo no formato musical, por exemplo "G major" ou "D minor".',
   'estrutura: seções com tempos aproximados, por exemplo "intro 0:00-0:12, verso 0:12-0:40, refrão 0:40-1:05".',
   'acordes: progressão harmônica se for reconhecível, sem citar obra alheia.',
   'groove: compassos, síncope, batida e caráter rítmico.',
-  'contornoMelodia: descreva o formato (ascendente, repetitivo, falas curtas), sem transcrever notas ou frases de obras de terceiros.',
+  'contornoMelodia: descreva o formato (ascendente, repetitivo, falas curtas), sem transcrever notas.',
   'caracterMix: graves, agudos, espaço, compressão e caráter da mixagem.',
   'resumo: 2 a 4 frases com ritmo, instrumentos, clima e arranjo, servindo de pedido para criar uma MÚSICA ORIGINAL NOVA.',
+  'letra: transcreva fielmente, linha a linha e no idioma cantado, a letra cantada NESTE áudio. É a gravação da própria pessoa, que confirmou ter o direito de usá-la, e a transcrição é só do trecho ouvido. Se não houver voz cantada audível, ou a letra não der para entender, letra=null.',
+  'voz: quem canta neste áudio — "masculina" (um homem), "feminina" (uma mulher), "dueto" (homem e mulher cantando), "coro" (um coro ou grupo de vozes) ou "sem-voz" (instrumental, sem voz cantada).',
   'Se o áudio não for música, eMusica=false e explique em resumo.'
 ].join('\n');
 
@@ -141,6 +143,43 @@ function cleanText(value, max) {
   return String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+// Limpa a letra transcrita do trecho analisado: preserva as quebras de
+// linha (a tela mostra a letra linha a linha), aperta os espaços dentro de
+// cada linha, junta no máximo uma linha em branco seguida e limita o tamanho.
+function cleanLetra(value, max = 2000) {
+  const raw = String(value || '').replace(/\r\n?/g, '\n').replace(/\t/g, ' ');
+  const lines = [];
+  let blank = 0;
+  for (const line of raw.split('\n')) {
+    const clean = line.replace(/ {2,}/g, ' ').trim();
+    if (!clean) {
+      blank += 1;
+      if (blank > 1 || !lines.length) continue;
+    } else {
+      blank = 0;
+    }
+    lines.push(clean);
+  }
+  return lines.join('\n').trim().slice(0, max);
+}
+
+const VOZ_TIPOS = ['masculina', 'feminina', 'dueto', 'coro', 'sem-voz'];
+
+// Normaliza o tipo de voz que a análise devolve para a lista fechada.
+// Variação de redação do modelo é mapeada; o que não dá para reconhecer
+// vira null (não identificado) — a tela não mostra o que a IA não afirmou.
+function sanitizeVoz(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) return null;
+  if (VOZ_TIPOS.includes(raw)) return raw;
+  if (/coro|coral|choir/.test(raw)) return 'coro';
+  if ((/masculin|homem|male/.test(raw) && /feminin|mulher|female/.test(raw)) || /dueto|dupla|mist/.test(raw)) return 'dueto';
+  if (/feminin|mulher|female/.test(raw)) return 'feminina';
+  if (/masculin|homem|\bmale\b/.test(raw)) return 'masculina';
+  if (/sem|instrumental|nenhum/.test(raw)) return 'sem-voz';
+  return null;
+}
+
 function blockedArtistRequest(text) {
   return ARTIST_BLOCK.test(text);
 }
@@ -207,7 +246,9 @@ function sanitizeDesc(raw) {
     contornoMelodia: cleanText(src.contornoMelodia, 240) || null,
     caracterMix: cleanText(src.caracterMix, 200) || null,
     resumo: cleanText(src.resumo, 800),
-    eMusica: src.eMusica === false || src.eMusica === 'false' ? false : true
+    eMusica: src.eMusica === false || src.eMusica === 'false' ? false : true,
+    letra: cleanLetra(src.letra) || null,
+    voz: sanitizeVoz(src.voz)
   };
 }
 
@@ -264,6 +305,14 @@ function composeReferenceUserPrompt(desc, userPrompt, fidelidade) {
     parts.push(level === 'alta' ? `Tom ou escala (mantenha): ${desc.tom}.` : `Tom ou modo: ${desc.tom}.`);
   }
   if (desc?.clima) parts.push(`Clima: ${desc.clima}.`);
+  // O tipo de voz faz parte da descrição de estilo e guia a música nova.
+  // A letra transcrita do trecho NÃO entra aqui de propósito: ela é só para
+  // a pessoa ler na tela; o pedido ao Lyria segue sem reproduzir letra.
+  if (desc?.voz === 'masculina') parts.push('Voz de quem canta na referência: masculina. Cante a música nova com uma voz masculina.');
+  else if (desc?.voz === 'feminina') parts.push('Voz de quem canta na referência: feminina. Cante a música nova com uma voz feminina.');
+  else if (desc?.voz === 'dueto') parts.push('Vozes de quem canta na referência: dueto de homem e mulher. Cante a música nova em dueto.');
+  else if (desc?.voz === 'coro') parts.push('Quem canta na referência é um coro de várias vozes. Use um coro na música nova.');
+  else if (desc?.voz === 'sem-voz') parts.push('A referência não tem voz cantada: é instrumental.');
   if (desc?.instrumentos?.length) {
     const inst = desc.instrumentos.join(', ');
     parts.push(level === 'alta' ? `Instrumentação travada: ${inst}.` : `Instrumentos: ${inst}.`);
@@ -409,6 +458,9 @@ export {
   kvGetNum,
   kvAdd,
   cleanText,
+  cleanLetra,
+  sanitizeVoz,
+  VOZ_TIPOS,
   blockedArtistRequest,
   normalizeMime,
   uint8ToBase64,
