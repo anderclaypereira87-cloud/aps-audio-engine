@@ -220,7 +220,7 @@ function showResults(events,keepOpenPiece){
  const counts={};for(const e of events)counts[e.piece]=(counts[e.piece]||0)+1;
  for(const piece of Object.keys(outputs)){
   const card=document.createElement('div');card.className='resultcard';
-  card.innerHTML=`<h3>${D.NAMES[piece]||piece} · ${counts[piece]||0} golpes</h3><div class="buttons"><button class="listen">▶ Ouvir</button><button class="dl">↓ Baixar WAV</button><button class="tbtn">🎛 Timbre</button></div>`;
+  card.innerHTML=`<h3>${D.NAMES[piece]||piece} · ${counts[piece]||0} golpes</h3><label class="dawpick"><input type="checkbox" class="daw-sel" value="${piece}" checked> Enviar à DAW</label><div class="buttons"><button class="listen">▶ Ouvir</button><button class="dl">↓ Baixar WAV</button><button class="tbtn">🎛 Timbre</button></div>`;
   card.querySelector('.listen').onclick=()=>previewPiece(piece).catch(e=>phase('Erro ao tocar: '+e.message,undefined,true));
   card.querySelector('.dl').onclick=()=>download(outputs[piece],baseName+'_'+piece+'.wav');
   if(canSharePiece(piece)){
@@ -455,15 +455,26 @@ function openPiecesDawDb(){
   r.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
  });
 }
+/* Escolha das peças que vão para a DAW (pedido do dono, 29/12/2026): cada
+ * peça do resultado tem a caixa "Enviar à DAW", marcada por padrão; a
+ * entrega (aps-drum-pieces-transfer-v1) leva SÓ as marcadas. Sem caixas no
+ * DOM, vão todas, como antes. O MIDI não entra nesta escolha: ele só sai
+ * pelo botão de MIDI, como já era. */
+function selectedPieceIds(){
+ const boxes=[...document.querySelectorAll('#result .daw-sel')];
+ if(!boxes.length)return Object.keys(outputs||{});
+ return boxes.filter(b=>b.checked).map(b=>b.value);
+}
 function piecesDelivery(includeMidi){
- const pieces=Object.entries(outputs||{}).map(([piece,blob])=>({id:piece,name:(D.NAMES[piece]||piece)+'.wav',type:'audio/wav',blob}));
+ const sel=selectedPieceIds();
+ const pieces=Object.entries(outputs||{}).filter(([piece])=>sel.includes(piece)).map(([piece,blob])=>({id:piece,name:(D.NAMES[piece]||piece)+'.wav',type:'audio/wav',blob}));
  const midi=includeMidi&&midiBlob?{name:baseName+'_bateria.mid',type:'audio/midi',blob:midiBlob}:null;
  return {pieces,midi};
 }
 async function sendPiecesToDaw(editMidi){
  if(sendingDaw||!outputs)return;
  const {pieces,midi}=piecesDelivery(editMidi);
- if(!pieces.length){phase('Abra a bateria por peça primeiro.',0,true);return;}
+ if(!pieces.length){phase(Object.keys(outputs).length?'Marque ao menos uma peça para enviar à DAW.':'Abra a bateria por peça primeiro.',0,true);return;}
  sendingDaw=true;
  const btnP=$('openPiecesDaw'),btnM=$('openMidiDaw');
  if(btnP)btnP.disabled=true;

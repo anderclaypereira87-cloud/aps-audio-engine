@@ -143,13 +143,18 @@ function showResult(blobsByStem,selected=selectedInstruments()){
   const info=STEM_MAP[id];if(!info||!blobsByStem[id])return;
   shown++;
   const card=document.createElement('div');card.className='resultcard';
-  card.innerHTML=`<h3>${info.icon} ${info.name}</h3><div class="buttons"><button class="listen">▶ Ouvir</button><button class="dl">↓ Baixar</button></div>`;
+  card.innerHTML=`<h3>${info.icon} ${info.name}</h3><label class="dawpick"><input type="checkbox" class="daw-sel" value="${id}" checked> Enviar à DAW</label><div class="buttons"><button class="listen">▶ Ouvir</button><button class="dl">↓ Baixar</button></div>`;
   card.querySelector('.listen').onclick=()=>preview(blobsByStem[id]).catch(e=>phase('Erro ao tocar: '+e.message,undefined,true));
   card.querySelector('.dl').onclick=()=>download(blobsByStem[id],prefix()+'_'+id+'.mp3');
   if(canShareResult(blobsByStem[id],prefix()+'_'+id+'.mp3')){
    const share=document.createElement('button');share.className='share';share.textContent='↗ Compartilhar';
    share.onclick=()=>shareResult(blobsByStem[id],prefix()+'_'+id+'.mp3').catch(e=>{if(e?.name!=='AbortError')phase('Erro ao compartilhar: '+e.message,undefined,true);});
    card.querySelector('.buttons').append(share);
+  }
+  if(id==='vocals'){
+   const conv=document.createElement('button');conv.className='vozconv';conv.textContent='🎤 Converter com a minha voz';
+   conv.onclick=()=>convertWithMyVoice(blobsByStem[id]).catch(e=>phase('Não foi possível enviar a voz ao Voz Studio: '+(e?.message||'tente novamente.'),undefined,true));
+   card.append(conv);
   }
   box.append(card);
  });
@@ -333,9 +338,19 @@ async function runCloud(file,{signal}={}){
  rememberJob({...saved,status:'done',charged});
  return blobsByStem;
 }
-function selectedResultStems(){
+/* Escolha do que vai para a DAW (pedido do dono, 29/12/2026): cada pista do
+ * resultado tem a caixa "Enviar à DAW", marcada por padrão; os botões de
+ * envio entregam SÓ as marcadas, pelo mesmo canal de sempre
+ * (aps-stems-transfer-v1). Sem caixas no DOM (resultado antigo), vale a
+ * seleção da separação, como antes. */
+function deliverySelectedIds(){
+ const boxes=[...document.querySelectorAll('#result .daw-sel')];
+ if(!boxes.length)return selectedInstruments();
+ return boxes.filter(b=>b.checked).map(b=>b.value);
+}
+function selectedResultStems(ids){
  if(!resultBlobs)return [];
- const selected=selectedInstruments();
+ const selected=ids||selectedInstruments();
  const extensions={'audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/flac':'flac','audio/mp4':'m4a','audio/ogg':'ogg','audio/webm':'webm'};
  return Object.entries(resultBlobs).filter(([id])=>selected.includes(id)).map(([id,blob])=>{
   const mime=blob.type.split(';')[0].toLowerCase();
@@ -345,8 +360,8 @@ function selectedResultStems(){
 }
 async function openInDaw(){
  if(!resultBlobs||transferring)return;
- const stems=selectedResultStems();
- if(!stems.length){phase('Não há pistas selecionadas para abrir na DAW.',undefined,true);return;}
+ const stems=selectedResultStems(deliverySelectedIds());
+ if(!stems.length){phase(document.querySelector('#result .daw-sel')?'Marque ao menos uma pista para enviar à DAW.':'Não há pistas selecionadas para abrir na DAW.',undefined,true);return;}
  transferring=true;syncControls();$('openDaw').disabled=true;$('downloadAll').disabled=true;
  phase('Abrindo as pistas no estúdio…',100);
  let db;
@@ -457,6 +472,8 @@ function openAllTransferDb(){
 }
 async function openAllInDaw(){
  if(!resultBlobs||transferring)return;
+ const deliveryIds=deliverySelectedIds();
+ if(document.querySelector('#result .daw-sel')&&!deliveryIds.length){phase('Marque ao menos uma pista para enviar à DAW.',undefined,true);return;}
  transferring=true;syncControls();
  const btns=[$('openDaw'),$('downloadAll'),$('openDrums'),$('openAllDaw')];
  btns.forEach(b=>{if(b)b.disabled=true;});
@@ -464,7 +481,7 @@ async function openAllInDaw(){
  let db,pieces=[],midi=null,bpm=ALL_DAW_BPM,piecesFailed=false;
  try{
   if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática.');
-  if(resultBlobs.drums&&selectedInstruments().includes('drums')){
+  if(resultBlobs.drums&&deliveryIds.includes('drums')){
    try{
     const built=await buildDrumPiecesFromStem(resultBlobs.drums);
     pieces=built.pieces;bpm=built.bpm;
@@ -477,7 +494,7 @@ async function openAllInDaw(){
   // Com as peças prontas, a Bateria original não entra (entra aberta em
   // peças); se as peças falharam, ela entra como pista única, como no
   // "Abrir na DAW" — a separação principal nunca se perde.
-  const stems=selectedResultStems()
+  const stems=selectedResultStems(deliveryIds)
    .filter(s=>piecesFailed||s.id!=='drums')
    .sort((a,b)=>ALL_STEM_ORDER.indexOf(a.id)-ALL_STEM_ORDER.indexOf(b.id));
   if(!stems.length&&!pieces.length)throw Error('Não há pistas selecionadas para abrir na DAW.');
@@ -557,6 +574,34 @@ async function openDrumsPieces(){
   db?.close();transferring=false;syncControls();
   if(btn)btn.disabled=false;$('openDaw').disabled=false;$('downloadAll').disabled=false;
  }
+}
+/* "Converter com a minha voz" (frente Voz Studio opcional, 29/12/2026):
+ * manda a pista de voz separada direto ao Voz Studio — grava a guia no
+ * IndexedDB 'aps-voz-guide-v1' (uso único) e abre voice-singer.html?guia=1
+ * já no passo 3. A trava do opcional é conferida aqui (se o módulo de cota
+ * estiver presente) e DE NOVO dentro do Voz Studio na hora de converter;
+ * nada é cobrado neste clique — o débito é só no sucesso da conversão. */
+async function convertWithMyVoice(blob){
+ if(!blob)throw Error('A pista de voz não está pronta.');
+ if(window.APSVozQuota){
+  const gate=await window.APSVozQuota.ensureStart('conversao');
+  if(!gate.ok)return; // o bloqueio com a saída (compra do opcional) já foi mostrado
+ }
+ if(!window.indexedDB)throw Error('Este navegador não permite a transferência automática.');
+ const db=await new Promise((resolve,reject)=>{
+  const r=indexedDB.open('aps-voz-guide-v1',1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('guide'))r.result.createObjectStore('guide');};
+  r.onsuccess=()=>resolve(r.result);
+  r.onerror=()=>reject(r.error);
+ });
+ try{
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('guide','readwrite');
+   tx.objectStore('guide').put({name:prefix()+'_voz.mp3',type:blob.type||'audio/mpeg',blob,createdAt:Date.now()},'latest');
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível salvar a guia.'));
+  });
+ }finally{db.close();}
+ location.href='./voice-singer.html?guia=1';
 }
 function downloadAll(){
  if(transferring)return;
