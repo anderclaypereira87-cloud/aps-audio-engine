@@ -39,7 +39,7 @@ function ui(){const host=document.getElementById('apsClean'),B=root.APSMixBridge
  '<p class="sub" id="apsClStatus">Dica: deixe 1–2 s de silêncio no começo da gravação; o app aprende o ruído ali.</p>';
  for(const k of['Noise','Room'])$('apsCl'+k).oninput=e=>$('apsCl'+k+'V').textContent=e.target.value;
  const st=t=>$('apsClStatus').textContent=t,sync=()=>{const t=B.current();$('apsClUndo').disabled=!(t&&originals.has(t.id));};
- $('apsClApply').onclick=async()=>{const t=B.current();if(!t){st('Selecione ou grave uma pista primeiro.');return;}if(root.APSPlan&&!root.APSPlan.allowed('voz.limpeza')){st('Recurso do plano Pro.');return;}const btn=$('apsClApply');btn.disabled=true;
+ $('apsClApply').onclick=async()=>{const t=B.current();if(!t){st('Selecione ou grave uma pista primeiro.');return;}if(root.APSPlan&&!root.APSPlan.allowed('voz.limpeza')){st('Recurso do plano Pro.');root.APSPlan.deny('voz.limpeza');return;}const btn=$('apsClApply');btn.disabled=true;
   try{if(!originals.has(t.id))originals.set(t.id,t.buf);const src=originals.get(t.id),t0=performance.now();
    const y=await clean(src,{noise:+$('apsClNoise').value,room:+$('apsClRoom').value,t60:+$('apsClT60').value,floorDb:+$('apsClFloor').value,onProgress:p=>st('Limpando… '+Math.round(p*100)+'%')});
    B.setBuffer(t.id,y);st('✨ Pista limpa em '+((performance.now()-t0)/1000).toFixed(1)+' s. Toque ▶ para ouvir; ↩ volta o original.');}
