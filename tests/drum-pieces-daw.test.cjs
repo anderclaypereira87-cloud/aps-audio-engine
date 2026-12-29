@@ -1,15 +1,19 @@
-// Teste da entrega Bateria por peça → DAW (pedido do dono, 26/12/2026):
-// na tela separador-bateria.html, com as peças geradas, os dois botões
-// gravam os WAVs das peças num banco próprio (aps-drum-pieces-transfer-v1),
-// mas SÓ o "Abrir MIDI na DAW" anexa o mesmo MIDI do "Baixar MIDI" à
-// entrega; o "Abrir peças na DAW" entrega midi: null (correção de
-// 28/12/2026: os dois botões faziam a mesma coisa e quem abria só as peças
-// recebia o MIDI junto sem pedir). A DAW consome a entrega uma única vez:
-// cria uma pista por peça, nomeada (Bumbo, Caixa, …); com MIDI na entrega,
-// guarda o MIDI em aps-midi-file-transfer-v1 e mostra o aviso para o botão
-// "Corrigir golpes" abrir o MIDI e Sampler com os golpes no piano roll
-// (onde dá para apagar o golpe errado e ajustar a nota); sem MIDI, não
-// mostra o aviso e descarta um MIDI pendente de uma abertura anterior.
+// Teste da entrega Bateria por peça → DAW e → editor MIDI (pedido do dono,
+// 26/12/2026; especificação refinada em 28/12/2026):
+// - "Abrir peças na DAW": grava os WAVs das peças (renderizadas com o kit, o
+//   estilo e os timbres escolhidos na tela) no banco próprio
+//   (aps-drum-pieces-transfer-v1), SEM MIDI (midi: null). A DAW consome a
+//   entrega uma única vez e cria uma pista de áudio por peça, nomeada.
+// - "Abrir MIDI no editor": grava SÓ o MIDI (o mesmo do "Baixar MIDI", com
+//   os golpes ORIGINAIS detectados, sem quantizar) no banco do MIDI e
+//   Sampler (aps-midi-file-transfer-v1), junto com o kit escolhido na tela,
+//   e navega DIRETO para midi-sampler.html?importMidi=1 — as notas abrem no
+//   piano roll com o som desse kit. (Até 28/12/2026 este botão mandava
+//   peças+MIDI para a DAW, que só mostrava um aviso com o botão "Corrigir
+//   golpes"; a especificação do dono manda abrir direto no ambiente MIDI.)
+// A DAW continua aceitando entrega COM MIDI (fluxo combinado do separador):
+// guarda o MIDI em aps-midi-file-transfer-v1 e mostra o aviso de correção;
+// sem MIDI, não mostra o aviso e descarta um MIDI pendente antigo.
 // Sem resultado gerado, nada é gravado nem navegado.
 // Rodar com: node tests/drum-pieces-daw.test.cjs
 const {test}=require('node:test');
@@ -87,7 +91,7 @@ function makeEl(){
 class FakeEvent{constructor(type){this.type=type;}}
 
 /* ---------- Emissor: separador-bateria.js ---------- */
-function sender(db){
+function sender(db,{kitValue=null}={}){
  const elements=new Map(),navigations=[];
  const el=id=>{if(!elements.has(id))elements.set(id,makeEl());return elements.get(id);};
  const location={search:'',pathname:'/separador-bateria.html',hash:''};
@@ -103,7 +107,7 @@ function sender(db){
   APSDrumTimbre:{sanitizeTimbre:t=>({pitch:0,bass:0,mid:0,treble:0,volume:100,...t}),DEFAULT_TIMBRE:{pitch:0,bass:0,mid:0,treble:0,volume:100},STYLE_PRESETS:[],presetById:()=>({desc:''}),timbreForPreset:()=>({})},
   __sepCore:{pcmToWav:t=>new Blob(['wav:'+t],{type:'audio/wav'}),zipBlobs:async()=>new Blob([])}};
  const context=vm.createContext({console,Blob,File,Event:FakeEvent,URL,URLSearchParams,setTimeout,clearTimeout,
-  document:{getElementById:el,querySelectorAll:()=>[],querySelector:()=>null,createElement:()=>makeEl(),body:{append(){}}},
+  document:{getElementById:el,querySelectorAll:()=>[],querySelector:sel=>String(sel).includes('kit')&&kitValue?{value:kitValue}:null,createElement:()=>makeEl(),body:{append(){}}},
   window,indexedDB:db.indexedDB,location,history:{replaceState(){}},
   fetch:async url=>{if(String(url).includes('kits.json'))return {ok:true,json:async()=>({})};throw Error('fetch inesperado: '+url);}});
  vm.runInContext(bateria,context);
@@ -113,7 +117,8 @@ function sender(db){
    el('bpm').value='97';
    await vm.runInContext('main()',context);
   },
-  send:editMidi=>vm.runInContext(`sendPiecesToDaw(${editMidi?'true':'false'})`,context)};
+  send:editMidi=>vm.runInContext(`sendPiecesToDaw(${editMidi?'true':'false'})`,context),
+  sendMidi:()=>vm.runInContext('sendMidiToSampler()',context)};
 }
 
 /* ---------- Receptor: daw.html ---------- */
@@ -162,6 +167,9 @@ function sampler(db,{search='?importMidi=1'}={}){
  const elements=new Map(),statuses=[];
  const el=id=>{if(!elements.has(id))elements.set(id,makeEl());return elements.get(id);};
  el('bpm').dataset={};
+ // opções reais do seletor de instrumento (midi-sampler.html): o recebimento
+ // só aceita o kit da entrega se ele existir nesta lista.
+ el('inst').options=['drums:combo','drums:aps-studio','drums:aps-acustico','piano'].map(value=>({value}));
  const S={src:null,raw:[],notes:[],drumsMode:false};
  const context=vm.createContext({console,Blob,URL,URLSearchParams,setTimeout,clearTimeout,indexedDB:db.indexedDB,
   window:{indexedDB:db.indexedDB},location:{search},document:{getElementById:el},
@@ -177,8 +185,8 @@ test('os botões novos moram na área de resultados e as versões de cache subir
  const pieces=bateriaHtml.indexOf('id="openPiecesDaw"');
  const midi=bateriaHtml.indexOf('id="openMidiDaw"');
  assert.ok(panel>-1&&zip>panel&&pieces>zip&&midi>pieces,'os botões ficam dentro do painel de resultados, depois dos downloads');
- assert.match(bateriaHtml,/separador-bateria\.js\?v=116/);
- assert.match(samplerHtml,/midi-sampler\.js\?v=434/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=117/);
+ assert.match(samplerHtml,/midi-sampler\.js\?v=435/);
  assert.match(bateria,/PIECES_DAW_DB='aps-drum-pieces-transfer-v1'/);
  assert.match(dawHtml,/aps-drum-pieces-transfer-v1/);
  assert.match(dawHtml,/aps-midi-file-transfer-v1/);
@@ -204,25 +212,37 @@ test('emissor do botão de peças grava SÓ as peças (midi: null) no banco pró
  assert.equal(db.store(DRUMS_DB).records.size,0,'o banco separador→peças não é tocado');
 });
 
-test('o botão do MIDI grava peças e o MIDI juntos e navega pedindo a correção dos golpes',async()=>{
+test('o botão do MIDI grava SÓ o MIDI no banco do editor, com o kit escolhido, e abre o MIDI e Sampler direto',async()=>{
  const db=database(),s=sender(db);
  await s.generate();
- await s.send(true);
- const row=db.store(PIECES_DB).records.get('latest');
- assert.ok(row&&row.midi,'a entrega do MIDI inclui peças e MIDI juntos');
- assert.equal(row.pieces.length,3);
- assert.equal(row.midi.name,'farol_bateria_bateria.mid');
- assert.deepEqual([...new Uint8Array(await row.midi.blob.arrayBuffer())],[77,84,104,100,1,2,3],'é o mesmo MIDI do "Baixar MIDI"');
+ await s.sendMidi();
+ assert.equal(db.store(PIECES_DB).records.size,0,'o botão do MIDI NÃO grava a entrega das peças da DAW');
+ const mrow=db.store(MIDI_DB).records.get('latest');
+ assert.ok(mrow,'a entrega do MIDI precisa existir no banco do editor');
+ assert.equal(mrow.name,'farol_bateria_bateria.mid');
+ assert.equal(mrow.bpm,97);
+ assert.deepEqual([...new Uint8Array(await mrow.blob.arrayBuffer())],[77,84,104,100,1,2,3],'é o mesmo MIDI do "Baixar MIDI" (golpes originais, sem quantizar)');
+ assert.equal(mrow.kit,'drums:combo','sem kit marcado no teste, vale o "APS Completo" (os dois kits) = combo do sampler');
  assert.equal(s.navigations.length,1);
- assert.match(s.navigations[0].url,/importDrumPieces=1&editMidi=1/);
+ assert.match(s.navigations[0].url,/midi-sampler\.html\?importMidi=1$/,'abre DIRETO no ambiente MIDI, sem passar pela DAW');
+});
+
+test('o kit escolhido no separador é o que acompanha a entrega do MIDI',async()=>{
+ for(const [kitValue,esperado] of [['aps-studio','drums:aps-studio'],['aps-acustico','drums:aps-acustico'],['misto','drums:combo']]){
+  const db=database(),s=sender(db,{kitValue});
+  await s.generate();
+  await s.sendMidi();
+  assert.equal(db.store(MIDI_DB).records.get('latest')?.kit,esperado,'kit "'+kitValue+'" no separador vira "'+esperado+'" no sampler');
+ }
 });
 
 test('sem resultado gerado, os botões não gravam nem navegam',async()=>{
  const db=database(),s=sender(db);
  await s.send(false);
- await s.send(true);
+ await s.sendMidi();
  assert.equal(s.navigations.length,0);
  assert.equal(db.store(PIECES_DB).records.size,0);
+ assert.equal(db.store(MIDI_DB).records.size,0);
 });
 
 test('falha de armazenamento não navega e mantém o resultado na tela',async()=>{
@@ -334,8 +354,29 @@ test('o MIDI e Sampler carrega os golpes da entrega no piano roll e consome uma 
  assert.equal(s.S.drumsMode,true);
  assert.equal(Number(s.el('bpm').value),97);
  assert.equal(s.el('inst').value,'drums:aps-studio');
+ assert.equal(Number(s.el('strength').value),0,'a abertura NÃO quantiza: a força entra em 0% (a quantização é etapa separada, se o dono quiser)');
+ assert.deepEqual(s.S.notes.map(n=>n.start),s.S.raw.map(n=>n.start),'as notas abrem nos tempos ORIGINAIS detectados, sem deslocar nenhum golpe');
  assert.equal(db.store(MIDI_DB).records.get('latest'),undefined,'a entrega do MIDI é consumida uma única vez');
  assert.ok(s.statuses.some(t=>/MIDI da bateria carregado/.test(t)));
+});
+
+test('o sampler abre com o kit que veio na entrega (o escolhido no separador)',async()=>{
+ const db=database();
+ const bytes=APSMidi.toMidiFile([{start:0,end:.1,midi:36,vel:.9}],{bpm:120,drums:true,name:'farol'});
+ db.store(MIDI_DB).records.set('latest',{id:'entrega-2',name:'farol_bateria_bateria.mid',bpm:97,kit:'drums:combo',blob:new Blob([bytes],{type:'audio/midi'}),createdAt:Date.now()});
+ const s=sampler(db);
+ await flush();
+ assert.equal(s.el('inst').value,'drums:combo','o som carregado no piano roll é o kit escolhido no separador');
+});
+
+test('kit desconhecido na entrega não quebra a abertura: cai para o kit de estúdio',async()=>{
+ const db=database();
+ const bytes=APSMidi.toMidiFile([{start:0,end:.1,midi:36,vel:.9}],{bpm:120,drums:true,name:'farol'});
+ db.store(MIDI_DB).records.set('latest',{id:'entrega-3',name:'farol_bateria_bateria.mid',bpm:97,kit:'drums:kit-que-nao-existe',blob:new Blob([bytes],{type:'audio/midi'}),createdAt:Date.now()});
+ const s=sampler(db);
+ await flush();
+ assert.equal(s.el('inst').value,'drums:aps-studio');
+ assert.equal(s.S.raw.length,1,'as notas carregam mesmo com kit inválido na entrega');
 });
 
 test('sem o parâmetro importMidi, o sampler não consome a entrega',async()=>{

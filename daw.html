@@ -248,7 +248,7 @@ function apsDuck(param,t,anchor,sess,remaining,speed){const d=t.ai.duck,R=d.rate
 function apsAutoAt(P,x){if(x<=P[0][0])return P[0][1];for(let i=1;i<P.length;i++)if(x<=P[i][0]){const a=P[i-1],b=P[i],k=(x-a[0])/Math.max(1e-6,b[0]-a[0]);return a[1]+(b[1]-a[1])*k;}return P[P.length-1][1];}
 function apsAuto(param,P,anchor,sess,remaining,speed){const R=30,n=Math.max(2,Math.ceil(remaining*R)+1),c=new Float32Array(n);for(let i=0;i<n;i++)c[i]=Math.max(0,Math.min(2,apsAutoAt(P,sess+remaining*i/(n-1))));try{param.setValueCurveAtTime(c,anchor,remaining/speed);}catch(e){param.value=c[0];}}
 function schedule(audio,list,bus,when,pos,live=false,rateOverride=null){const solos=list.some(t=>t.solo),nodes=[],fx=[];for(const t of list){const duration=trackDuration(t),local=Math.max(0,pos-t.start),remaining=Math.min(duration-local,MAX_SECONDS-Math.max(pos,t.start));if(remaining<=.0001)continue;const src=audio.createBufferSource();src.buffer=t.buf;const f=connectTrack(audio,t,bus,$('bypass').checked);f.gain.gain.value=t.mute||(solos&&!t.solo)?0:t.gain/100;const speed=rateOverride??apsRate();const anchor=when+Math.max(0,t.start-pos)/speed;src.playbackRate.value=speed;scheduleEnvelope(f.envelope.gain,t,anchor,local,remaining,speed);if(f.autoG)apsAuto(f.autoG.gain,t.auto,anchor,Math.max(pos,t.start),remaining,speed);if(f.duck&&t.ai?.duck)apsDuck(f.duck.gain,t,anchor,Math.max(pos,t.start),remaining,speed);src.connect(f.input);src.start(anchor,t.trimIn+local,remaining);nodes.push(src);fx.push(f);if(live)t.live=f;}return {nodes,fx};}
-async function play(){if(busy)return;if(recording&&playing)return;if(playing){pause();return;}if(!total){say('Importe uma pista ou carregue a demonstração.');return;}const skippedLazy=await apsEnsureLazyForPlay();const a=initAudio();await a.resume();try{await window.APSAutoPitch?.ensureWorklet?.(a);}catch(e){}if(offset>=total-.015)offset=0;const when=a.currentTime+.04;const s=schedule(a,tracks,masterIn,when,offset,true);sources=s.nodes;graphs=s.fx;startT=when;playing=true;$('play').textContent='Ⅱ Pausar';startMetro();updateClock();if(videoFile)syncVideo(offset,true);if(skippedLazy.length)say('Reproduzindo. '+skippedLazy.length+(skippedLazy.length===1?' pista ficou':' pistas ficaram')+' sem carregar por falta de memória: '+skippedLazy.join(', ')+'. Remova uma pista ou feche outras abas para ouvir tudo.',true);}
+async function play(){if(busy)return;if(recording&&playing)return;if(playing){pause();return;}if(!total){say('Importe uma pista ou carregue a demonstração.');return;}const skippedLazy=await apsEnsureLazyForPlay();const a=initAudio();await a.resume();try{await window.APSAutoPitch?.ensureWorklet?.(a);}catch(e){}if(offset>=total-.015)offset=0;const when=a.currentTime+.04;const s=schedule(a,tracks,masterIn,when,offset,true);sources=s.nodes;graphs=s.fx;startT=when;playing=true;$('play').textContent='Ⅱ Pausar';startMetro();updateClock();if(videoFile)syncVideo(offset,true);if(skippedLazy.length){const lazyMsg='Reproduzindo, mas '+skippedLazy.length+(skippedLazy.length===1?' pista não carregou':' pistas não carregaram')+': '+skippedLazy.map(s=>s.name+' — '+s.reason).join('; ');say(lazyMsg,true);apsToast(lazyMsg,{error:true,ms:12000});}}
 function clearSources(){for(const s of sources){try{s.stop();s.disconnect();}catch{}}sources=[];for(const g of graphs)g.dispose();graphs=[];tracks.forEach(t=>t.live=null);clearInterval(metroTimer);metroTimer=null;lastClick=-1;}
 function stopPlayback(reset=true){if(playing)offset=position();playing=false;clearSources();if(reset)offset=0;cancelAnimationFrame(raf);$('play').textContent='▶ Reproduzir';if(videoFile)$('video').pause();updateClock();}
 function pause(){if(recording||counting){say('Use o botão de gravação para finalizar a tomada.');return;}stopPlayback(false);}
@@ -626,13 +626,96 @@ function apsLazyPlaceholder(info){
  if(audio.createBuffer)return audio.createBuffer(info.channels,1,info.sampleRate);
  return {duration:0,length:1,sampleRate:info.sampleRate,numberOfChannels:info.channels,getChannelData:()=>new Float32Array(1)};
 }
+/* Layout de um WAV a partir dos bytes crus: formato, canais, taxa, posição e
+ * tamanho do bloco de áudio e número de quadros — sem decodificar nada. */
+function apsWavLayout(u8){
+ try{
+  if(!u8||u8.length<44)return null;
+  const v=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+  const tag=o=>String.fromCharCode(u8[o],u8[o+1],u8[o+2],u8[o+3]);
+  if(tag(0)!=='RIFF'||tag(8)!=='WAVE')return null;
+  let fmt=null,dataOff=0,dataBytes=0,off=12;
+  while(off+8<=u8.length){
+   const id=tag(off),size=v.getUint32(off+4,true);
+   if(id==='fmt ')fmt={format:v.getUint16(off+8,true),channels:v.getUint16(off+10,true),sampleRate:v.getUint32(off+12,true),blockAlign:v.getUint16(off+20,true),bits:v.getUint16(off+22,true)};
+   else if(id==='data'){dataOff=off+8;dataBytes=Math.min(size,u8.length-dataOff);}
+   off+=8+size+(size%2);
+   if(fmt&&dataBytes)break;
+  }
+  if(!fmt||!fmt.channels||!fmt.sampleRate||!fmt.blockAlign||!dataBytes)return null;
+  return {...fmt,dataOff,dataBytes,frames:Math.floor(dataBytes/fmt.blockAlign)};
+ }catch{return null;}
+}
+/* Verdadeiro quando os DOIS canais do WAV são bit a bit idênticos (é o caso
+ * das peças do separador: pcmToWav grava a mesma pista mono nos dois canais).
+ * Nesse caso o estéreo é só peso dobrado: dá para carregar em mono, sem
+ * perder NADA do som, e a memória da sessão cai pela metade. */
+function apsWavDualMono(u8,L){
+ if(!L||L.channels!==2)return false;
+ try{
+  const v=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+  if(L.format===1&&L.bits===16){for(let f=0;f<L.frames;f++){const w=v.getUint32(L.dataOff+f*4,true);if((w>>>16)!==(w&0xffff))return false;}return true;}
+  if(L.format===3&&L.bits===32){for(let f=0;f<L.frames;f++){const o=L.dataOff+f*8;if(v.getUint32(o,true)!==v.getUint32(o+4,true))return false;}return true;}
+ }catch{}
+ return false;
+}
+/* Decodifica um WAV na taxa NATIVA do arquivo (OfflineAudioContext), e não
+ * na taxa do contexto de reprodução (48 kHz na maioria dos Android): a
+ * reamostragem na abertura inflava cada peça longa em ~9% e ajudava a
+ * estourar o teto de memória. Com channels=1, a renderização offline mistura
+ * os canais idênticos para mono — (L+L)/2 = L, exato. Devolve null se o
+ * caminho offline não estiver disponível ou falhar; quem chama cai para o
+ * decode comum. */
+async function apsDecodeLazyNative(ab,L,channels){
+ const Off=typeof OfflineAudioContext!=='undefined'?OfflineAudioContext:null;
+ if(!Off||!L)return null;
+ try{
+  const off=new Off(channels,L.frames,L.sampleRate);
+  const decoded=await off.decodeAudioData(ab);
+  if(!decoded||!decoded.length)return null;
+  if(channels===decoded.numberOfChannels)return decoded;
+  const src=off.createBufferSource();src.buffer=decoded;src.connect(off.destination);src.start(0);
+  const rendered=await off.startRendering();
+  return rendered&&rendered.length?rendered:null;
+ }catch{return null;}
+}
+/* Se os dois canais de um buffer já decodificado forem idênticos, devolve a
+ * versão mono (metade da memória, mesmo som); senão devolve o original. */
+function apsCollapseIdenticalChannels(buf){
+ if(!buf||buf.numberOfChannels!==2||typeof buf.getChannelData!=='function')return buf;
+ try{
+  const a=buf.getChannelData(0),b=buf.getChannelData(1);
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return buf;
+  const out=initAudio().createBuffer(1,buf.length,buf.sampleRate);
+  if(typeof out.copyToChannel==='function')out.copyToChannel(a,0);
+  else if(typeof out.getChannelData==='function')out.getChannelData(0).set(a);
+  return out;
+ }catch{return buf;}
+}
 async function apsLoadLazyDrumPiece(t){
  if(!t?.apsLazyPiece||t.apsLazyLoaded)return t;
  if(t.apsLazyLoading)return t.apsLazyLoading;
  const lazy=t.apsLazyPiece,isTrack=lazy.kind==='track',noun=isTrack?'pista':'peça';
  const job=(async()=>{
   say(isTrack?'Carregando pista: '+t.name+'…':'Carregando peça da bateria: '+t.name+'…');
-  let buf;try{buf=await initAudio().decodeAudioData(await lazy.blob.arrayBuffer());}catch{throw Error('Não foi possível carregar a '+noun+' '+t.name+'. Toque nela para tentar novamente.');}
+  const ab=await lazy.blob.arrayBuffer();
+  const layout=apsWavLayout(new Uint8Array(ab));
+  let buf=null;
+  if(layout){
+   // Teto de memória ANTES de decodificar (a peça longa que não cabe nem
+   // tenta: antes ela decodificava inteira na taxa do aparelho e a carga
+   // morria no meio, sem explicação). Peça de bateria é dual-mono: o tamanho
+   // previsto já conta a versão mono, que é a que fica na sessão.
+   const dualMono=apsWavDualMono(new Uint8Array(ab),layout);
+   const previsto=layout.frames*(dualMono?1:layout.channels)*4;
+   if(memoryBytes()+previsto>MAX_BYTES)throw Error('Sem memória suficiente para carregar a '+noun+' '+t.name+' agora ('+Math.round(previsto/1048576)+' MB). Remova uma pista ou feche outras abas e tente novamente.');
+   buf=await apsDecodeLazyNative(ab.slice(0),layout,dualMono?1:layout.channels);
+   if(buf&&buf.numberOfChannels===2)buf=apsCollapseIdenticalChannels(buf);
+  }
+  if(!buf){
+   try{buf=await initAudio().decodeAudioData(ab.slice(0));}catch{throw Error('Não foi possível carregar a '+noun+' '+t.name+'. Toque nela para tentar novamente.');}
+   buf=apsCollapseIdenticalChannels(buf);
+  }
   if(!buf.length||!Number.isFinite(buf.duration)||buf.duration>MAX_SECONDS+.01||buf.numberOfChannels<1||buf.numberOfChannels>2)throw Error('A '+noun+' '+t.name+' deve ser mono ou estéreo, com até 10 minutos.');
   if(memoryBytes()+buf.length*buf.numberOfChannels*4>MAX_BYTES)throw Error('Sem memória suficiente para carregar a '+noun+' '+t.name+' agora. Remova uma pista ou feche outras abas e tente novamente.');
   t.buf=buf;
@@ -689,14 +772,16 @@ function apsAddLazyTrack(name,blob,type='flat',settings={},info){
 }
 async function apsEnsureLazyForPlay(){
  // Dar play carrega as pistas do modo leve: a selecionada primeiro e, em
- // seguida, as demais enquanto couber na memória. Quem não couber continua
- // preguiçosa (silenciosa neste play) e o nome volta na lista para avisar.
+ // seguida, as demais enquanto couber na memória. Quem não carregar volta
+ // na lista COM O MOTIVO ({name, reason}), para a DAW avisar na tela —
+ // nunca some em silêncio e nunca derruba o play das que carregaram (antes
+ // a falha da pista selecionada abortava o play inteiro, sem tocar nada).
  const skipped=[];
  const sel=current();
- if(sel?.apsLazyPiece&&!sel.apsLazyLoaded)await apsLoadLazyDrumPiece(sel);
- for(const t of tracks){
-  if(!t.apsLazyPiece||t.apsLazyLoaded)continue;
-  try{await apsLoadLazyDrumPiece(t);}catch{skipped.push(t.name);}
+ const order=sel?[sel,...tracks.filter(t=>t!==sel)]:tracks.slice();
+ for(const t of order){
+  if(!t?.apsLazyPiece||t.apsLazyLoaded)continue;
+  try{await apsLoadLazyDrumPiece(t);}catch(e){skipped.push({name:t.name,reason:(e&&e.message)||'erro ao carregar'});}
  }
  return skipped;
 }
@@ -991,6 +1076,7 @@ window.APSMixBridge={
   return {id:t.id,name:t.name,type:t.type,gain:t.gain,pan:t.pan,bass:t.bass,mid:t.mid,treble:t.treble,comp:t.comp,hpf:t.hpf,peak:pk,rms:Math.sqrt(sum/Math.max(1,n))};
  }),
  focus:id=>{const t=tracks.find(t=>t.id===id);if(!t)return false;selected=id;redraw();selectUI();return true;},
+ ensureLazy:id=>{const t=tracks.find(t=>t.id===id);if(!t||!t.apsLazyPiece||t.apsLazyLoaded)return Promise.resolve(true);return apsLoadLazyDrumPiece(t).then(()=>true).catch(e=>{const m='Não carregou a pista '+t.name+': '+((e&&e.message)||e);say(m,true);apsToast(m,{error:true});return false;});},
  update:updates=>{
   if(!Array.isArray(updates))throw Error('Ajustes inválidos');if(playing)stopPlayback(false);
   const applied=[];for(const {id,values} of updates){const t=tracks.find(t=>t.id===id);if(!t)continue;
@@ -1154,5 +1240,5 @@ initBassIRCatalog();
 
 <script>if(new URLSearchParams(location.search).has("importDrum")){const e=document.getElementById("apsDrumNotice");if(e){e.hidden=false;document.body.appendChild(e);}}document.getElementById("apsDrumReceive")?.addEventListener("click",()=>window.dispatchEvent(new CustomEvent("aps:receive-drum-track")));</script>
 <script src="./auth-config.js"></script>
-<script src="./drive-config.js?v=230" defer></script><script src="./aps-plans.js?v=3952" defer></script><script src="./aps-pay.js?v=395" defer></script><script src="./aps-projects.js?v=230" defer></script><script src="./aps-mix-assistant.js?v=230" defer></script><script src="./aps-apply-play.js?v=1" defer></script><script src="./aps-elastic-quant-ui.js?v=3" defer></script><script src="./aps-elastic-tune-ui.js?v=2" defer></script><script src="./aps-quant-rhythm.js?v=1" defer></script><script src="./aps-quant-multitrack.js?v=1" defer></script><script src="./aps-quant-daw.js?v=3" defer></script><script src="./aps-vocal.js?v=251" defer></script><script src="./aps-clean.js?v=250" defer></script><script src="./aps-share.js?v=270" defer></script><script src="./aps-score.js?v=280" defer></script><script src="./aps-chords.js?v=290" defer></script><script src="./aps-loops.js?v=300" defer></script><script src="./aps-instrument.js?v=330" defer></script><script src="./aps-recognize.js?v=340" defer></script><script src="./aps-daw-pro.js?v=343" defer></script><script src="./aps-lib.js?v=392" defer></script><script src="./aps-daw-plus.js?v=392" defer></script><script src="./aps-master.js?v=280" defer></script><script src="./aps-mastering.js?v=1" defer></script><script src="./aps-studio-pro.js" defer></script><script type="module" src="./aps-estilos.js?v=370"></script><script src="./aps-ia-comandos.js?v=363" defer></script><script src="./aps-transcribe.js?v=411" defer></script><script src="./aps-arranjo-acordes.js?v=432" defer></script><script src="./aps-audio-big.js?v=432" defer></script><script src="./aps-arranjo-daw.js?v=432" defer></script><script src="./aps-midi-daw.js?v=430" defer></script><script src="./aps-eq-grafico-core.js?v=362" defer></script><script src="./aps-eq-grafico.js?v=362" defer></script><script src="./aps-daw-io.js?v=1" defer></script><script src="./aps-daw-video.js?v=1" defer></script><script src="./aps-fx-core.js?v=1" defer></script><script src="./aps-autopitch.js?v=1" defer></script><script src="./aps-fx-rack.js?v=1" defer></script><script src="./aps-auth.js" defer></script><script src="./aps-cloud-projects.js?v=5" defer></script></body>
+<script src="./drive-config.js?v=230" defer></script><script src="./aps-plans.js?v=3952" defer></script><script src="./aps-pay.js?v=395" defer></script><script src="./aps-projects.js?v=230" defer></script><script src="./aps-mix-assistant.js?v=230" defer></script><script src="./aps-apply-play.js?v=1" defer></script><script src="./aps-elastic-quant-ui.js?v=3" defer></script><script src="./aps-elastic-tune-ui.js?v=2" defer></script><script src="./aps-quant-rhythm.js?v=1" defer></script><script src="./aps-quant-multitrack.js?v=1" defer></script><script src="./aps-quant-daw.js?v=3" defer></script><script src="./aps-vocal.js?v=251" defer></script><script src="./aps-clean.js?v=250" defer></script><script src="./aps-share.js?v=270" defer></script><script src="./aps-score.js?v=280" defer></script><script src="./aps-chords.js?v=290" defer></script><script src="./aps-loops.js?v=300" defer></script><script src="./aps-instrument.js?v=330" defer></script><script src="./aps-recognize.js?v=340" defer></script><script src="./aps-daw-pro.js?v=344" defer></script><script src="./aps-lib.js?v=392" defer></script><script src="./aps-daw-plus.js?v=392" defer></script><script src="./aps-master.js?v=280" defer></script><script src="./aps-mastering.js?v=1" defer></script><script src="./aps-studio-pro.js" defer></script><script type="module" src="./aps-estilos.js?v=370"></script><script src="./aps-ia-comandos.js?v=363" defer></script><script src="./aps-transcribe.js?v=411" defer></script><script src="./aps-arranjo-acordes.js?v=432" defer></script><script src="./aps-audio-big.js?v=432" defer></script><script src="./aps-arranjo-daw.js?v=432" defer></script><script src="./aps-midi-daw.js?v=430" defer></script><script src="./aps-eq-grafico-core.js?v=362" defer></script><script src="./aps-eq-grafico.js?v=362" defer></script><script src="./aps-daw-io.js?v=1" defer></script><script src="./aps-daw-video.js?v=1" defer></script><script src="./aps-fx-core.js?v=1" defer></script><script src="./aps-autopitch.js?v=1" defer></script><script src="./aps-fx-rack.js?v=1" defer></script><script src="./aps-auth.js" defer></script><script src="./aps-cloud-projects.js?v=5" defer></script></body>
 </html>

@@ -26,7 +26,7 @@ test('os botões Compartilhar só são criados com suporte, junto dos downloads'
  assert.match(separadorJs,/card\.querySelector\('\.dl'\)\.onclick=\(\)=>download\(blobsByStem\[id\]/,'o Baixar dos stems continua igual');
 
  assert.match(bateriaHtml,/aps-share\.js\?v=270/);
- assert.match(bateriaHtml,/separador-bateria\.js\?v=116/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=117/);
  assert.match(bateriaJs,/function canSharePiece\(piece\)/);
  assert.match(bateriaJs,/if\(canSharePiece\(piece\)\)\{/);
  assert.match(bateriaJs,/share\.textContent='↗ Compartilhar'/);

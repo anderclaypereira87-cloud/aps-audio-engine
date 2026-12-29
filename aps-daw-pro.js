@@ -47,10 +47,15 @@ function draw(){g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle='#0c0e15';g.fillRect
  const lm=new Map();L.forEach((l,i)=>lm.set(l.id,i));
  for(const t of regions()){const li=lm.get(t.lane);if(li==null)continue;const r=rectOf(t,li);if(r.x>W||r.x+r.w<0||r.y>H||r.y+r.h<RH)continue;const sel=st.sel.has(t.id),c=t.color||'#d9af5b';
   g.save();rr(r.x,r.y,r.w,r.h,6);g.fillStyle=c+(t.mute?'22':'38');g.fill();g.clip();g.fillStyle=c+(sel?'cc':'88');g.fillRect(r.x,r.y,r.w,15);
-  // forma de onda
-  const sr=t.buf.sampleRate,mid=r.y+15+(r.h-15)/2,amp=(r.h-19)/2*Math.min(1.6,Math.max(.3,(t.gain||100)/100)),xa=Math.max(0,Math.floor(r.x)),xb=Math.min(W,Math.ceil(r.x+r.w));
+  // forma de onda — pista do modo leve ainda NÃO carregada não desenha onda
+  // nenhuma: o placeholder de 1 amostra virava um bloco sólido falso tomando
+  // a região inteira. Agora: linha reta + "Toque para carregar", e o toque
+  // na região dispara a carga de verdade (onDown → B.ensureLazy).
+  const mid=r.y+15+(r.h-15)/2;
+  if(t.apsLazyPiece&&!t.apsLazyLoaded){g.strokeStyle='#ffffff2e';g.beginPath();g.moveTo(r.x+4,mid);g.lineTo(r.x+r.w-4,mid);g.stroke();g.fillStyle='#ffd77a';g.font='600 10px system-ui';g.fillText('⏳ Toque para carregar',r.x+6,mid-6);}
+  else{const sr=t.buf.sampleRate,amp=(r.h-19)/2*Math.min(1.6,Math.max(.3,(t.gain||100)/100)),xa=Math.max(0,Math.floor(r.x)),xb=Math.min(W,Math.ceil(r.x+r.w));
   g.fillStyle=t.mute?'#ffffff40':'#f5ead0dd';g.beginPath();const pts=[];for(let x=xa;x<xb;x+=1/dpr*(dpr>1?1:1)){const ta=t.trimIn+(x-r.x)/st.pps,tb=ta+1/st.pps;const[mn,mx]=colRange(t.buf,ta*sr,tb*sr);pts.push([x,mn,mx]);}
-  if(pts.length){g.moveTo(pts[0][0],mid-pts[0][2]*amp);for(const p of pts)g.lineTo(p[0],mid-p[2]*amp);for(let k=pts.length-1;k>=0;k--)g.lineTo(pts[k][0],mid-pts[k][1]*amp);g.closePath();g.fill();}
+  if(pts.length){g.moveTo(pts[0][0],mid-pts[0][2]*amp);for(const p of pts)g.lineTo(p[0],mid-p[2]*amp);for(let k=pts.length-1;k>=0;k--)g.lineTo(pts[k][0],mid-pts[k][1]*amp);g.closePath();g.fill();}}
   // fades
   g.fillStyle='#00000070';const fi=(t.fadeIn||0)*st.pps,fo=(t.fadeOut||0)*st.pps;if(fi>1){g.beginPath();g.moveTo(r.x,r.y+15);g.lineTo(r.x+fi,r.y+15);g.lineTo(r.x,r.y+r.h);g.closePath();g.fill();}if(fo>1){g.beginPath();g.moveTo(r.x+r.w,r.y+15);g.lineTo(r.x+r.w-fo,r.y+15);g.lineTo(r.x+r.w,r.y+r.h);g.closePath();g.fill();}
   g.fillStyle='#111';g.font='600 11px system-ui';g.fillText(String(t.name||'').slice(0,60),r.x+6,r.y+11);if(t.tags&&r.h>40){g.font='600 10px system-ui';let tx2=r.x+5;for(const tg of t.tags){const w=g.measureText(tg).width+10;if(tx2+w>r.x+r.w-4)break;g.fillStyle='#0b0c13cc';rr(tx2,r.y+r.h-16,w,13,6);g.fill();g.fillStyle='#ffd77a';g.fillText(tg,tx2+5,r.y+r.h-6);tx2+=w+4;}}g.restore();
@@ -93,7 +98,7 @@ function onDown(e){try{cv.setPointerCapture(e.pointerId);}catch{}const p=local(e
  if(p.y<RH){drag={kind:'seek'};B.seek(Math.max(0,xt(p.x)));dirtyDraw=true;return;}
  const h=hit(p.x,p.y);const add=e.shiftKey||e.ctrlKey||e.metaKey||st.multi;
  if(h&&st.tool==='scissors'){const s=snapshot(),n=splitAt(h.t,snap(xt(p.x)));if(n){pushUndo(s);st.sel=new Set([n.id]);commit();info('✂ Dividido');}return;}
- if(h){const prevSel=new Set(st.sel);if(add){st.sel.has(h.t.id)?st.sel.delete(h.t.id):st.sel.add(h.t.id);}else if(!st.sel.has(h.t.id))st.sel=new Set([h.t.id]);B.focus(h.t.id);
+ if(h){const prevSel=new Set(st.sel);if(add){st.sel.has(h.t.id)?st.sel.delete(h.t.id):st.sel.add(h.t.id);}else if(!st.sel.has(h.t.id))st.sel=new Set([h.t.id]);B.focus(h.t.id);if(h.t.apsLazyPiece&&!h.t.apsLazyLoaded&&B.ensureLazy)B.ensureLazy(h.t.id);
   const list=h.zone==='body'?selected():[h.t];drag={kind:h.zone,x0:p.x,y0:p.y,moved:false,pre:snapshot(),orig:list.map(t=>({t,start:t.start,trimIn:t.trimIn,trimOut:t.trimOut,fadeIn:t.fadeIn||0,fadeOut:t.fadeOut||0,lane:t.lane})),prim:h.t,add,li:laneIndexMap().get(h.t.lane)};
   if(e.pointerType==='touch'){drag.lp=setTimeout(()=>{if(drag&&!drag.moved){st.sel=prevSel;st.sel.has(h.t.id)&&st.sel.size>1?st.sel.delete(h.t.id):st.sel.add(h.t.id);navigator.vibrate?.(20);info('Seleção múltipla: '+st.sel.size);drag=null;dirtyDraw=true;renderDock();}},480);}
   dirtyDraw=true;renderDock();return;}
@@ -147,7 +152,7 @@ function renderMixer(){const L=lanes(),m=$('proMixerStrips');if(!m)return;const 
  '<div class="pro-strip master"><b>MASTER</b><div class="pro-ins"><span>'+($('masterComp')?.checked?'Comp':'')+'</span><span>Limiter</span></div><div style="height:22px"></div><div class="pro-fadwrap"><canvas class="pro-meter" id="proMasterMeter" width="10" height="120"></canvas><input type="range" id="proMasterFader" min="0" max="125" value="'+($('masterGain')?.value||85)+'" class="pro-fader" aria-label="Volume master"></div><small>'+($('masterGain')?.value||85)+'%</small></div>';}
 let tap=null,tapBuf=null;
 function meters(){const ms=document.querySelectorAll('#proMixerStrips .pro-strip:not(.master)');if(!ms.length)return;const pos=B.isPlaying()?B.position():-1,L=lanes();
- ms.forEach(el=>{const l=L.find(x=>x.id===el.dataset.lane),c=el.querySelector('canvas');if(!l||!c)return;let pk=0;if(pos>=0)for(const t of l.regs){if(t.mute)continue;const lp=pos-t.start;if(lp<0||lp>t.trimOut-t.trimIn)continue;const s=(t.trimIn+lp)*t.buf.sampleRate;const[a,b]=colRange(t.buf,s,s+t.buf.sampleRate*.05);pk=Math.max(pk,Math.max(-a,b)*(t.gain||100)/100);}meterDraw(c,pk);});
+ ms.forEach(el=>{const l=L.find(x=>x.id===el.dataset.lane),c=el.querySelector('canvas');if(!l||!c)return;let pk=0;if(pos>=0)for(const t of l.regs){if(t.mute||(t.apsLazyPiece&&!t.apsLazyLoaded))continue;const lp=pos-t.start;if(lp<0||lp>t.trimOut-t.trimIn)continue;const s=(t.trimIn+lp)*t.buf.sampleRate;const[a,b]=colRange(t.buf,s,s+t.buf.sampleRate*.05);pk=Math.max(pk,Math.max(-a,b)*(t.gain||100)/100);}meterDraw(c,pk);});
  const mc=$('proMasterMeter');if(mc){let pk=0;if(B.isPlaying()){try{tap=tap||B.tapMaster();tapBuf=tapBuf||new Float32Array(tap.fftSize);tap.getFloatTimeDomainData(tapBuf);for(const v of tapBuf)pk=Math.max(pk,Math.abs(v));}catch{}}meterDraw(mc,pk);}}
 function meterDraw(c,pk){const x=c.getContext('2d'),h=c.height,dbv=20*Math.log10(Math.max(pk,1e-5)),f=Math.max(0,Math.min(1,(dbv+48)/48));const prev=c.__p||0,v=Math.max(f,prev-.03);c.__p=v;x.fillStyle='#0a0c12';x.fillRect(0,0,10,h);const gr=x.createLinearGradient(0,h,0,0);gr.addColorStop(0,'#66c7b8');gr.addColorStop(.75,'#d9af5b');gr.addColorStop(1,'#ef7777');x.fillStyle=gr;x.fillRect(1,h-v*h,8,v*h);}
 function renderInspector(){const el=$('proInspector');if(!el)return;const list=selected();if(!list.length){el.innerHTML='<p class="sub">Selecione uma região na linha do tempo para editar. Atalhos: S dividir · Del apagar · Ctrl+D duplicar · Ctrl+C/V · Ctrl+Z/Y.</p>';return;}

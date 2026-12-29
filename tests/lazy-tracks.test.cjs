@@ -167,7 +167,7 @@ test('a página liga o modo leve generalizado nos caminhos comuns e o cache subi
  const play=dawHtml.slice(dawHtml.indexOf('async function play()'),dawHtml.indexOf('function clearSources'));
  assert.match(play,/apsEnsureLazyForPlay\(\)/,'dar play carrega as pistas do modo leve');
  assert.match(dawHtml,/!\['buf','live','id','apsLazyPiece','apsLazyLoaded','apsLazyLoading'\]/,'o estado preguiçoso não vaza para o session.json');
- assert.match(swJs,/aps-shell-4\.0\.27/);
+ assert.match(swJs,/aps-shell-4\.0\.28/);
 });
 
 test('importar várias pistas longas não decodifica nenhuma na abertura',async()=>{
@@ -220,7 +220,8 @@ test('dar play carrega a selecionada primeiro e as demais enquanto couber na mem
  const skipped=[...(await e.ensure())];
  const st=e.state();
  assert.deepEqual(st.tracks.map(t=>t.lazyLoaded),[true,true,false,false,false],'a selecionada e a próxima carregam; o resto espera');
- assert.deepEqual(skipped,['Pista 3','Pista 4','Pista 5'],'quem não coube volta na lista para a DAW avisar');
+ assert.deepEqual(skipped.map(s=>s.name),['Pista 3','Pista 4','Pista 5'],'quem não coube volta na lista para a DAW avisar');
+ assert.ok(skipped.every(s=>/memória/i.test(s.reason)),'cada pista que ficou de fora volta COM O MOTIVO, para o aviso na tela');
 });
 
 test('dar play com memória de sobra carrega todas as pistas do modo leve',async()=>{
@@ -231,6 +232,37 @@ test('dar play com memória de sobra carrega todas as pistas do modo leve',async
  assert.deepEqual(skipped,[]);
  assert.ok(e.state().tracks.every(t=>t.lazyLoaded));
  assert.equal(e.decoded.length,4);
+});
+
+test('peças longas dual-mono (o caso do dono: 4 peças de música inteira) carregam TODAS no play',async()=>{
+ // O caso real de 28/12/2026: 4 peças de 440 s geradas pelo separador. O WAV
+ // da peça é dual-mono (a mesma pista mono gravada nos dois canais): em
+ // estéreo decodificado seriam ~84 MB por peça de 120 s nesta simulação e
+ // NÃO caberiam 4 no teto de 100 MB (só 2); colapsando os canais idênticos
+ // para mono — sem perder nada do som — cada uma cai para ~21 MB e as 4
+ // carregam e tocam. Antes da correção: decode na taxa do aparelho +
+ // estéreo integral + teto conferido só depois de decodificar = 1 a 2
+ // peças carregavam e o resto ficava mudo, sem aviso.
+ const db=database(),e=editor(db,{maxBytes:100_000_000});
+ const files=Array.from({length:4},(_,i)=>new File([wavBytes({seconds:120,rate:44100,channels:2})],'Peça '+(i+1)+'.wav',{type:'audio/wav'}));
+ await e.importFiles(files);
+ const skipped=[...(await e.ensure())];
+ assert.deepEqual(skipped,[],'nenhuma peça fica de fora');
+ const st=e.state();
+ assert.ok(st.tracks.every(t=>t.lazyLoaded),'as 4 peças terminam carregadas no play');
+ assert.ok(st.tracks.every(t=>t.bufLen===120*44100),'cada buffer fica com a duração inteira da peça');
+ assert.equal(e.decoded.length,4,'cada peça decodifica uma única vez');
+});
+
+test('a UI Pro não desenha onda falsa em pista preguiçosa e o toque nela carrega o áudio',()=>{
+ const pro=fs.readFileSync(path.join(root,'aps-daw-pro.js'),'utf8');
+ assert.match(pro,/Toque para carregar/,'a região preguiçosa mostra o estado real, não um bloco de onda inventado');
+ assert.match(pro,/t\.apsLazyPiece&&!t\.apsLazyLoaded/,'o desenho separa pista carregada de pista preguiçosa');
+ assert.match(pro,/B\.ensureLazy/,'tocar na região preguiçosa dispara a carga pela ponte');
+ assert.match(dawHtml,/ensureLazy:id=>/,'a ponte da DAW expõe a carga sob demanda para a UI Pro');
+ const play=dawHtml.slice(dawHtml.indexOf('async function play()'),dawHtml.indexOf('function clearSources'));
+ assert.match(play,/apsToast\(lazyMsg/,'o play avisa na tela (toast visível também na UI Pro) quem não carregou, com o motivo');
+ assert.doesNotMatch(play,/sem carregar por falta de memória/,'o aviso antigo inventava a causa ("falta de memória") para qualquer erro');
 });
 
 test('o receptor de pistas separadas abre WAVs no modo leve, sem decodificar, e consome a entrega',async()=>{

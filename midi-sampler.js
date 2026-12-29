@@ -171,7 +171,13 @@ async function apsReceiveDrumPiecesMidi(){
   S.src={name:v.name||'bateria.mid'};
   $('srcInfo').textContent='MIDI: '+(v.name||'bateria.mid')+' · '+m.notes.length+' notas'+(m.drums?' (bateria)':'');
   $('strength').value=0;$('strV').textContent='0%';applyQuant();
-  if(m.drums)$('inst').value='drums:aps-studio';
+  if(m.drums){
+   // Kit que o dono escolheu no separador (vem na entrega): as notas abrem
+   // já com o som desse kit. Kit ausente ou fora da lista de instrumentos
+   // mantém o comportamento antigo (kit de estúdio).
+   const opts=$('inst').options,kit=v.kit;
+   $('inst').value=(kit&&(!opts||[...opts].some(o=>o.value===kit)))?kit:'drums:aps-studio';
+  }
   // consome a entrega uma única vez, depois de carregar as notas
   await new Promise((ok,no)=>{const tx=db.transaction('sessions','readwrite');tx.objectStore('sessions').delete('latest');tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});
   status('MIDI da bateria carregado: toque num golpe para selecionar e 🗑 Apagar nota remove o golpe errado; toque num espaço vazio para criar um golpe. Depois use “➜ Abrir no Estúdio (DAW)” para levar a bateria corrigida de volta.');
