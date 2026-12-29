@@ -344,11 +344,51 @@ async function gerar() {
     }
     const nameSource = fields.prompt || refDesc?.genero || (refFile && refFile.name.replace(/\.[^.]+$/, '')) || 'musica-ia';
     await applyGenerated(data, nameSource.slice(0, 40));
+    registerInLibrary(data, fields, nameSource.slice(0, 40));
   } catch (e) {
     setStatus(e.message || 'Não foi possível gerar a música.', true);
   } finally {
     setBusy(false);
   }
+}
+
+// Duração da música recém-gerada, para registrar na biblioteca (sem travar a tela).
+function durationOfCurrent() {
+  const player = $('player');
+  const now = player?.duration;
+  if (Number.isFinite(now) && now > 0) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = () => {
+      const d = player?.duration;
+      resolve(Number.isFinite(d) && d > 0 ? d : null);
+    };
+    const timer = setTimeout(done, 2500);
+    player?.addEventListener('loadedmetadata', () => { clearTimeout(timer); done(); }, { once: true });
+  });
+}
+
+// Biblioteca "Minhas músicas": registra a geração para o usuário logado.
+// Silencioso e sem bloquear: se não houver login ou a biblioteca falhar,
+// a geração continua valendo normalmente (ouvir/baixar na hora).
+async function registerInLibrary(data, fields, nameSource) {
+  try {
+    if (!window.APSMaestroLibrary || !data.id) return;
+    const durationSec = await durationOfCurrent();
+    await window.APSMaestroLibrary.register({
+      id: data.id,
+      url: data.url || null,
+      mime: data.mime || 'audio/mpeg',
+      size: data.size || null,
+      model: data.model || '',
+      modo: fields.modo,
+      prompt: fields.prompt,
+      lyrics: data.lyrics || fields.letra || '',
+      estilo: fields.estilo,
+      titleSource: nameSource,
+      fromRef: !!data.fromRef,
+      durationSec
+    });
+  } catch { /* biblioteca é acréscimo; nunca atrapalha a geração */ }
 }
 
 async function baixar() {
@@ -370,36 +410,32 @@ async function baixar() {
   }
 }
 
-async function abrirDaw() {
-  if (transferring) return;
-  transferring = true;
-  $('abrirDaw').disabled = true;
-  $('baixar').disabled = true;
-  $('abrirSeparador').disabled = true;
-  setStatus('Abrindo a música na DAW de gravação…');
-  let db;
+// Núcleo da abertura na DAW, reutilizado pela música atual e pela biblioteca.
+// Lança erro em caso de falha; quem chama cuida da mensagem.
+async function openSongInDaw(song) {
+  if (!window.indexedDB) throw Error('Este navegador não permite a transferência automática.');
+  const blob = song.blob;
+  if (!blob) throw Error('Áudio não carregado.');
+  const ext = (blob.type || song.mime || '').includes('wav') ? 'wav' : 'mp3';
+  const suffix = song.fromRef ? ' (APS Maestro IA inspirada)' : ' (APS Maestro IA)';
+  const stems = [{
+    id: 'other',
+    name: song.name + '.' + ext,
+    type: blob.type || 'audio/mpeg',
+    blob
+  }];
+  const db = await new Promise((resolve, reject) => {
+    const r = indexedDB.open('aps-stems-transfer-v1', 1);
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('sessions')) r.result.createObjectStore('sessions');
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
   try {
-    if (!window.indexedDB) throw Error('Este navegador não permite a transferência automática.');
-    const blob = await audioBlob();
-    const ext = (blob.type || '').includes('wav') ? 'wav' : 'mp3';
-    const suffix = current.fromRef ? ' (APS Maestro IA inspirada)' : ' (APS Maestro IA)';
-    const stems = [{
-      id: 'other',
-      name: current.name + '.' + ext,
-      type: blob.type || 'audio/mpeg',
-      blob
-    }];
-    db = await new Promise((resolve, reject) => {
-      const r = indexedDB.open('aps-stems-transfer-v1', 1);
-      r.onupgradeneeded = () => {
-        if (!r.result.objectStoreNames.contains('sessions')) r.result.createObjectStore('sessions');
-      };
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
     const row = {
       id: Date.now() + '-' + Math.random().toString(36).slice(2),
-      name: current.name + suffix,
+      name: song.name + suffix,
       stems,
       createdAt: Date.now()
     };
@@ -410,15 +446,28 @@ async function abrirDaw() {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || Error('Não foi possível salvar a música para abrir no estúdio.'));
     });
-    location.href = './daw.html?modulo=gravacao&importStems=1&v=455';
+  } finally {
+    db.close();
+  }
+  location.href = './daw.html?modulo=gravacao&importStems=1&v=455';
+}
+
+async function abrirDaw() {
+  if (transferring) return;
+  transferring = true;
+  $('abrirDaw').disabled = true;
+  $('baixar').disabled = true;
+  $('abrirSeparador').disabled = true;
+  setStatus('Abrindo a música na DAW de gravação…');
+  try {
+    const blob = await audioBlob();
+    await openSongInDaw({ name: current.name, blob, mime: current.mime, fromRef: current.fromRef });
   } catch (e) {
     setStatus('Não foi possível abrir na DAW: ' + (e.message || 'tente novamente. Você ainda pode baixar o arquivo.'), true);
     transferring = false;
     $('abrirDaw').disabled = false;
     $('baixar').disabled = false;
     $('abrirSeparador').disabled = false;
-  } finally {
-    db?.close();
   }
 }
 
@@ -429,35 +478,30 @@ function songDuration() {
   return Number.isFinite(dur) && dur > 0 ? dur : null;
 }
 
-async function abrirSeparador() {
-  if (transferring) return;
-  transferring = true;
-  $('abrirSeparador').disabled = true;
-  $('abrirDaw').disabled = true;
-  $('baixar').disabled = true;
-  setStatus('Abrindo a música no separador…');
-  let db;
+// Núcleo da abertura no separador, reutilizado pela música atual e pela biblioteca.
+async function openSongInSeparator(song) {
+  if (!window.indexedDB) throw Error('Este navegador não permite a transferência automática.');
+  const blob = song.blob;
+  if (!blob) throw Error('Áudio não carregado.');
+  const ext = (blob.type || song.mime || '').includes('wav') ? 'wav' : 'mp3';
+  const duration = song.duration ?? null;
+  const db = await new Promise((resolve, reject) => {
+    const r = indexedDB.open('aps-separator-handoff-v1', 1);
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('sessions')) r.result.createObjectStore('sessions');
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
   try {
-    if (!window.indexedDB) throw Error('Este navegador não permite a transferência automática.');
-    const blob = await audioBlob();
-    const ext = (blob.type || '').includes('wav') ? 'wav' : 'mp3';
-    const duration = songDuration();
-    db = await new Promise((resolve, reject) => {
-      const r = indexedDB.open('aps-separator-handoff-v1', 1);
-      r.onupgradeneeded = () => {
-        if (!r.result.objectStoreNames.contains('sessions')) r.result.createObjectStore('sessions');
-      };
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
     const row = {
       id: Date.now() + '-' + Math.random().toString(36).slice(2),
-      name: current.name + '.' + ext,
+      name: song.name + '.' + ext,
       type: blob.type || 'audio/mpeg',
       blob,
-      url: current.url || null,
+      url: song.url || null,
       duration,
-      source: current.fromRef ? 'lyria-referencia' : 'lyria',
+      source: song.fromRef ? 'lyria-referencia' : 'lyria',
       createdAt: Date.now()
     };
     await new Promise((resolve, reject) => {
@@ -467,20 +511,41 @@ async function abrirSeparador() {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || Error('Não foi possível salvar a música para abrir no separador.'));
     });
+  } finally {
+    db.close();
+  }
+  location.href = './separador.html?importAudio=1&v=455';
+}
+
+async function abrirSeparador() {
+  if (transferring) return;
+  transferring = true;
+  $('abrirSeparador').disabled = true;
+  $('abrirDaw').disabled = true;
+  $('baixar').disabled = true;
+  setStatus('Abrindo a música no separador…');
+  try {
+    const blob = await audioBlob();
+    const duration = songDuration();
+    await openSongInSeparator({ name: current.name, blob, mime: current.mime, fromRef: current.fromRef, url: current.url || null, duration });
     if (duration && duration > SEPARATOR_MAX_SECONDS) {
       setStatus('Esta música tem ' + formatDuration(duration) + '. O separador usa no máximo 5 minutos por vez. Abrindo mesmo assim para você escolher o trecho.');
     }
-    location.href = './separador.html?importAudio=1&v=455';
   } catch (e) {
     setStatus('Não foi possível abrir no separador: ' + (e.message || 'tente novamente. Você ainda pode baixar o arquivo.'), true);
     transferring = false;
     $('abrirSeparador').disabled = false;
     $('abrirDaw').disabled = false;
     $('baixar').disabled = false;
-  } finally {
-    db?.close();
   }
 }
+
+// A biblioteca "Minhas músicas" (aps-maestro-library.js) usa estas ações
+// para abrir uma música guardada, com o mesmo caminho da música atual.
+window.APSMaestroActions = {
+  openInDaw: (song) => openSongInDaw(song),
+  openInSeparator: (song) => openSongInSeparator(song)
+};
 
 function init() {
   fillEstiloSelect($('estilo'), { includeLivre: true, current: 'livre' });
