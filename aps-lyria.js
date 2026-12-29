@@ -7,8 +7,13 @@ const API_BASE = (location.hostname === 'localhost' || location.hostname === '12
   : PROD_API;
 const NOTICE = 'APS Maestro: música gerada por IA. É uma criação nova, não a sua gravação original.';
 const REF_NOTICE = 'APS Maestro: música gerada por IA. É uma criação nova inspirada na gravação, não uma edição do áudio original.';
+// Limites do que é ENVIADO ao servidor de análise (o Worker confere os mesmos).
 const MAX_AUDIO = 10 * 1024 * 1024;
 const MAX_DURATION_SEC = 120;
+// A gravação escolhida no aparelho pode ser longa: quando ela passa dos
+// limites acima, o navegador prepara um trecho dela (ver [refclip]) e é o
+// trecho que viaja. Só o tamanho do arquivo escolhido tem teto próprio.
+const MAX_REF_INPUT = 100 * 1024 * 1024;
 
 const $ = (id) => document.getElementById(id);
 
@@ -17,6 +22,10 @@ let objectUrl = null;
 let transferring = false;
 let refFile = null;
 let refDuration = null;
+let refSendFile = null;
+let refSendName = '';
+let refSendDuration = null;
+let refPreparing = false;
 let refDesc = null;
 let refPreviewUrl = null;
 let busy = false;
@@ -92,6 +101,10 @@ function setBusy(on) {
 function clearReference(keepStatus) {
   refFile = null;
   refDuration = null;
+  refSendFile = null;
+  refSendName = '';
+  refSendDuration = null;
+  refPreparing = false;
   refDesc = null;
   $('refFile').value = '';
   $('refFileInfo').hidden = true;
@@ -129,6 +142,104 @@ function showDescription(desc) {
   $('refResult').hidden = false;
 }
 
+// [refclip:inicio]
+// Trecho representativo da gravação de referência. A análise só precisa do
+// ESTILO, então uma gravação longa é reduzida a um trecho de até REF_CLIP_SEC
+// segundos, em mono e numa taxa baixa: o WAV resultante fica bem abaixo dos
+// limites que o servidor aceita (MAX_DURATION_SEC e MAX_AUDIO).
+const REF_CLIP_SEC = 100;
+const REF_CLIP_RATE = 22050;
+
+// Janela do trecho: pula a introdução (começa em 20% da gravação) e nunca
+// passa do fim. Gravação mais curta que o trecho é usada inteira.
+function refClipWindow(durationSec) {
+  const total = Number(durationSec) || 0;
+  const length = Math.min(REF_CLIP_SEC, total);
+  let start = 0;
+  if (total > length) start = Math.min(total * 0.2, total - length);
+  return { start, length };
+}
+
+// Mistura os canais em mono e reamostra a janela para REF_CLIP_RATE.
+function refClipSamples(audioBuffer, win) {
+  const sr = audioBuffer.sampleRate;
+  const totalFrames = Math.floor(audioBuffer.duration * sr);
+  const channels = Math.max(1, audioBuffer.numberOfChannels || 1);
+  const startFrame = Math.min(Math.max(0, Math.floor(win.start * sr)), Math.max(0, totalFrames - 1));
+  const frameCount = Math.max(1, Math.min(Math.floor(win.length * sr), totalFrames - startFrame));
+  const mono = new Float32Array(frameCount);
+  for (let c = 0; c < channels; c++) {
+    const data = audioBuffer.getChannelData(c);
+    for (let i = 0; i < frameCount; i++) mono[i] += data[startFrame + i] / channels;
+  }
+  const outLen = Math.max(1, Math.round((frameCount * REF_CLIP_RATE) / sr));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = (i * sr) / REF_CLIP_RATE;
+    const i0 = Math.floor(pos);
+    const frac = pos - i0;
+    const a = mono[Math.min(i0, frameCount - 1)];
+    const b = mono[Math.min(i0 + 1, frameCount - 1)];
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+
+// Codifica amostras mono em WAV PCM de 16 bits.
+function encodeWavMono(samples, sampleRate) {
+  const dataSize = samples.length * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+  const bytes = new Uint8Array(buf);
+  const tag = (off, s) => { for (let i = 0; i < s.length; i++) bytes[off + i] = s.charCodeAt(i); };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, dataSize, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return bytes;
+}
+// [refclip:fim]
+
+// Prepara o que será enviado ao servidor: a gravação original quando ela já
+// cabe nos limites, ou um trecho WAV dela quando é longa ou pesada.
+async function prepareReferenceSend(file, duration) {
+  if (duration <= MAX_DURATION_SEC && file.size <= MAX_AUDIO) {
+    return { file, name: file.name || 'referencia.wav', duration, clip: null };
+  }
+  const win = refClipWindow(duration);
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) throw new Error('sem-webaudio');
+  const ctx = new AC();
+  try {
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { /* segue */ } }
+    const raw = await file.arrayBuffer();
+    const buffer = await ctx.decodeAudioData(raw);
+    const samples = refClipSamples(buffer, win);
+    const wav = encodeWavMono(samples, REF_CLIP_RATE);
+    return {
+      file: new Blob([wav], { type: 'audio/wav' }),
+      name: 'referencia-trecho.wav',
+      duration: samples.length / REF_CLIP_RATE,
+      clip: win
+    };
+  } finally {
+    if (ctx.close) { try { await ctx.close(); } catch { /* ignora */ } }
+  }
+}
+
 function loadRefFile(file) {
   refDesc = null;
   $('refResult').hidden = true;
@@ -138,9 +249,9 @@ function loadRefFile(file) {
     setStatus('O limite do estúdio é de 20 músicas por dia. A referência, no plano premium, analisa no máximo 15 gravações por dia.');
     return;
   }
-  if (file.size > MAX_AUDIO) {
+  if (file.size > MAX_REF_INPUT) {
     clearReference(true);
-    setStatus('O arquivo passa de 10 MB. Exporte um MP3 ou um trecho de até 2 minutos.', true);
+    setStatus('O arquivo passa de 100 MB, grande demais para preparar a análise neste aparelho. Exporte um MP3 da gravação.', true);
     return;
   }
   refFile = file;
@@ -156,12 +267,7 @@ function loadRefFile(file) {
     const dur = preview.duration;
     if (!Number.isFinite(dur) || dur <= 0) {
       clearReference(true);
-      setStatus('Não foi possível ler a duração deste arquivo. Tente MP3 ou WAV de até 2 minutos.', true);
-      return;
-    }
-    if (dur > MAX_DURATION_SEC) {
-      clearReference(true);
-      setStatus('A gravação tem ' + formatDuration(dur) + '. Envie um trecho de até 2 minutos.', true);
+      setStatus('Não foi possível ler a duração deste arquivo. Tente um MP3 ou WAV.', true);
       return;
     }
     if (dur < 1) {
@@ -170,9 +276,7 @@ function loadRefFile(file) {
       return;
     }
     refDuration = dur;
-    $('refFileInfo').textContent = file.name + ' · ' + formatDuration(dur) + ' · ' + formatSize(file.size) + '. A IA vai criar uma música nova inspirada nela, não uma edição.';
-    $('analisarRef').disabled = busy;
-    setStatus('Referência pronta. Você pode ouvir a descrição ou já criar a música inspirada.');
+    void prepararEnvio(file, dur);
   };
   if (Number.isFinite(preview.duration) && preview.duration > 0) done();
   else preview.onloadedmetadata = done;
@@ -180,6 +284,37 @@ function loadRefFile(file) {
     clearReference(true);
     setStatus('Este arquivo de áudio não pôde ser lido. Tente MP3, WAV, M4A, OGG ou FLAC.', true);
   };
+}
+
+// Decide o que viaja para o servidor e avisa a pessoa quando um trecho da
+// gravação longa será usado. Roda uma vez por arquivo escolhido.
+async function prepararEnvio(file, dur) {
+  refPreparing = true;
+  refSendFile = null;
+  refSendName = '';
+  refSendDuration = null;
+  $('analisarRef').disabled = true;
+  const longa = dur > MAX_DURATION_SEC || file.size > MAX_AUDIO;
+  $('refFileInfo').textContent = file.name + ' · ' + formatDuration(dur) + ' · ' + formatSize(file.size) + (longa ? '. Preparando um trecho dela para a análise…' : '');
+  if (longa) setStatus('A gravação é longa. Estou preparando um trecho dela para a IA ouvir o estilo…');
+  try {
+    const send = await prepareReferenceSend(file, dur);
+    if (refFile !== file) return; // a pessoa trocou de arquivo no meio do preparo
+    refSendFile = send.file;
+    refSendName = send.name;
+    refSendDuration = send.duration;
+    refPreparing = false;
+    $('refFileInfo').textContent = file.name + ' · ' + formatDuration(dur) + ' · ' + formatSize(file.size) + '. ' + (send.clip
+      ? 'A IA vai ouvir um trecho de ' + formatDuration(send.clip.length) + ' a partir de ' + formatDuration(send.clip.start) + ' para captar o estilo, e criar uma música nova inspirada nela, não uma edição.'
+      : 'A IA vai criar uma música nova inspirada nela, não uma edição.');
+    $('analisarRef').disabled = busy;
+    setStatus('Referência pronta. Você pode ouvir a descrição ou já criar a música inspirada.');
+  } catch (e) {
+    if (refFile !== file) return;
+    refPreparing = false;
+    clearReference(true);
+    setStatus('Não consegui preparar esta gravação para a análise neste aparelho. Tente um MP3, WAV, M4A, OGG ou FLAC — ou envie um trecho de até 2 minutos.', true);
+  }
 }
 
 const FIDELIDADE_HINTS = {
@@ -218,7 +353,11 @@ function formFields() {
 async function analisar() {
   if (busy || transferring) return;
   if (!refFile) {
-    setStatus('Escolha primeiro uma gravação de até 2 minutos.', true);
+    setStatus('Escolha primeiro uma gravação.', true);
+    return;
+  }
+  if (refPreparing || !refSendFile) {
+    setStatus('Ainda estou preparando a gravação para a análise. Espere um instante.', true);
     return;
   }
   const fields = formFields();
@@ -230,14 +369,14 @@ async function analisar() {
   setStatus('A IA está ouvindo a sua gravação para descrever o estilo…');
   try {
     const body = new FormData();
-    body.append('audio', refFile, refFile.name || 'referencia.wav');
+    body.append('audio', refSendFile, refSendName || 'referencia.wav');
     body.append('prompt', fields.prompt);
     body.append('estilo', fields.estilo);
     body.append('letra', fields.letra);
     body.append('modo', fields.modo);
     body.append('fidelidade', fields.fidelidade);
     body.append('direitos', fields.direitos ? '1' : '0');
-    body.append('duracao', String(refDuration || ''));
+    body.append('duracao', String(refSendDuration || ''));
     body.append('gerar', '0');
     const res = await fetch(API_BASE + '/referencia', { method: 'POST', body });
     const data = await res.json().catch(() => ({}));
@@ -318,15 +457,20 @@ async function gerar() {
         body: JSON.stringify({ ...fields, referencia: refDesc, fidelidade: fields.fidelidade, direitos: fields.direitos })
       });
     } else if (refFile) {
+      if (refPreparing || !refSendFile) {
+        setStatus('Ainda estou preparando a gravação para a análise. Espere um instante.', true);
+        setBusy(false);
+        return;
+      }
       const body = new FormData();
-      body.append('audio', refFile, refFile.name || 'referencia.wav');
+      body.append('audio', refSendFile, refSendName || 'referencia.wav');
       body.append('prompt', fields.prompt);
       body.append('estilo', fields.estilo);
       body.append('letra', fields.letra);
       body.append('modo', fields.modo);
       body.append('fidelidade', fields.fidelidade);
       body.append('direitos', fields.direitos ? '1' : '0');
-      body.append('duracao', String(refDuration || ''));
+      body.append('duracao', String(refSendDuration || ''));
       body.append('gerar', '1');
       res = await fetch(API_BASE + '/referencia', { method: 'POST', body });
     } else {

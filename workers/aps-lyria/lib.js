@@ -375,7 +375,7 @@ function readGenerationFields(body) {
 
 function referenceReady(desc) {
   if (!desc?.eMusica) {
-    return 'Este áudio não parece uma música que dê para usar de referência. Envie uma gravação musical de até 2 minutos.';
+    return 'Este áudio não parece uma música que dê para usar de referência. Envie uma gravação musical.';
   }
   if (!desc.resumo || desc.resumo.length < 20) {
     return 'A descrição da gravação não deu para usar. Tente outro áudio ou descreva o que você quer ouvir.';
