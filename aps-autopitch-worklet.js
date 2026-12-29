@@ -117,8 +117,12 @@ class APSAutoPitch extends AudioWorkletProcessor {
     const G = this.grain;
     if (this.readPos === 0) this.readPos = this.wpos - G * 1.5;
     for (let i = 0; i < n; i++) {
-      this.bufL[this.wpos] = inL[i];
-      this.bufR[this.wpos] = inR[i];
+      // escrita SEMPRE no anel (módulo bufSize): sem isto, ao passar de
+      // bufSize amostras o Float32Array descarta a escrita em silêncio e o
+      // anel congela com os primeiros ~0,68 s — a frase repete sem parar.
+      const wi = this.wpos % this.bufSize;
+      this.bufL[wi] = inL[i];
+      this.bufR[wi] = inR[i];
       // análise periódica
       if (++this.anaPos >= 512) { this.anaPos = 0; this.analyze(); }
       // suaviza a razão (retune: menor = mais rápido/colado)
