@@ -8,7 +8,8 @@
 import {pcmToWav,zipBlobs} from './aps-sep-core.js?v=400';
 const $=id=>document.getElementById(id);
 const D=window.APSDrumPieces,K=window.APSDrumKitMap,T=window.APSDrumTimbre;
-let working=false,player=null,outputs=null,outputPcm=null,outputMp3={},midiBlob=null,baseName='bateria';
+let working=false,outputs=null,outputPcm=null,outputMp3={},midiBlob=null,baseName='bateria';
+let previewCtx=null,previewSource=null,previewPieceName=null;
 let lastCtx=null,lastEvents=null,lastLength=0,lastSr=44100,kitsJson=null;
 let lastDecoded=null,lastKitKey=null,timbres={},currentStyle='natural';
 let handedDrumsFile=null;
@@ -50,8 +51,43 @@ async function sharePiece(piece){
  const file=new File([outputMp3[piece]],name,{type:'audio/mpeg'});
  await navigator.share({files:[file],title:name});
 }
-function stopPreview(){try{player?.pause();}catch{}player=null;}
-async function preview(blob){stopPreview();const u=URL.createObjectURL(blob);const a=new Audio(u);player=a;a.onended=()=>URL.revokeObjectURL(u);await a.play();}
+function stopPreview(){
+ if(previewSource){try{previewSource.onended=null;previewSource.stop();}catch{}previewSource=null;}
+ previewPieceName=null;
+}
+/* Prévia do "Ouvir": toca direto do PCM que já está em memória (outputPcm),
+ * via WebAudio — NUNCA com elemento <audio> + Blob do WAV inteiro. O WAV de
+ * uma peça tem a duração inteira da música (~71 MB numa música de 7 min,
+ * estéreo 16 bits a 44,1 kHz) e o elemento de mídia de um celular simples
+ * trava/falha ao carregar um blob desse tamanho: o processo terminava, as
+ * peças apareciam, mas o Ouvir não tocava nada (relato do dono, 28/12/2026).
+ * O WAV continua existindo só para Baixar/Compartilhar. Tocar de novo na
+ * mesma peça para; tocar em outra peça troca. Qualquer erro vira exceção
+ * com mensagem clara, que o botão mostra na tela — nunca silêncio. */
+async function previewPiece(piece){
+ const pcm=outputPcm?.[piece];
+ if(!pcm||!pcm.length)throw Error('A prévia desta peça não ficou pronta. Toque em Baixar WAV para ouvir a peça.');
+ if(previewSource&&previewPieceName===piece){stopPreview();phase('Prévia parada. Toque em Ouvir para tocar de novo.');return;}
+ stopPreview();
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(!AC)throw Error('Este navegador não consegue tocar a prévia aqui. Toque em Baixar WAV para ouvir a peça.');
+ try{
+  previewCtx=previewCtx||new AC();
+  if(previewCtx.state!=='running')await previewCtx.resume();
+  const buffer=previewCtx.createBuffer(1,pcm.length,lastSr);
+  buffer.getChannelData(0).set(pcm);
+  const src=previewCtx.createBufferSource();
+  src.buffer=buffer;
+  src.connect(previewCtx.destination);
+  src.onended=()=>{if(previewSource===src){previewSource=null;previewPieceName=null;}};
+  previewSource=src;previewPieceName=piece;
+  src.start();
+ }catch(e){
+  stopPreview();
+  throw Error('Não consegui tocar a prévia ('+(e?.message||e)+'). Toque em Baixar WAV para ouvir a peça.');
+ }
+ phase('▶ Tocando '+(D.NAMES[piece]||piece)+'… toque em Ouvir de novo para parar.');
+}
 
 async function decodeFile(ctx,file){
  const buf=await ctx.decodeAudioData(await file.arrayBuffer());
@@ -176,7 +212,7 @@ function showResults(events,keepOpenPiece){
  for(const piece of Object.keys(outputs)){
   const card=document.createElement('div');card.className='resultcard';
   card.innerHTML=`<h3>${D.NAMES[piece]||piece} · ${counts[piece]||0} golpes</h3><div class="buttons"><button class="listen">▶ Ouvir</button><button class="dl">↓ Baixar WAV</button><button class="tbtn">🎛 Timbre</button></div>`;
-  card.querySelector('.listen').onclick=()=>preview(outputs[piece]).catch(e=>phase('Erro ao tocar: '+e.message,undefined,true));
+  card.querySelector('.listen').onclick=()=>previewPiece(piece).catch(e=>phase('Erro ao tocar: '+e.message,undefined,true));
   card.querySelector('.dl').onclick=()=>download(outputs[piece],baseName+'_'+piece+'.wav');
   if(canSharePiece(piece)){
    const share=document.createElement('button');share.className='share';share.textContent='↗ Compartilhar';
