@@ -1,4 +1,4 @@
-/* APS Audio Engine · Bateria por peça v1.3 (sem DOM; navegador e node).
+/* APS Audio Engine · Bateria por peça v1.4 (sem DOM; navegador e node).
  * OPERAÇÃO B — SUBSTITUIÇÃO DE TIMBRES: detecta ataques numa pista de bateria e estima a peça.
  * Isto NÃO é isolamento neural: nenhum áudio original de peça é extraído aqui. As estimativas
  * servem para MIDI e para recriar a bateria com samples, preservando tempo, intensidade,
@@ -10,6 +10,17 @@
  * quase-máximo, anti-oitava) e prato só com onset próprio na banda aguda e evidência
  * real (>8 kHz) — sem os eventos duplicados da v1.0 (kick+floor, tom2+floor etc.
  * para um único golpe) e sem o vazamento agudo de caixa/aro virando prato.
+ * v1.4 (densidade real, medido no remix das peças da "Caravelas", 3.774 golpes):
+ * supressão de cauda mais curta (0,20 s/20% -> 0,10 s/15% — a regra antiga
+ * apagava golpes reais em passagem densa: 88% dos golpes da Caravelas chegam
+ * a menos de 200 ms do anterior); piso de amplitude global 2,8% -> 2,0%;
+ * janela do f0 130 -> 80 ms (menos contaminação do golpe vizinho); queda
+ * inicial da banda média (dropM) como evidência alternativa de caixa/aro
+ * quando o decaimento cheio não se mede em passagem densa; refratário tonal
+ * de 40 ms para surdo/tons (ressonância do sample lida como golpe novo).
+ * Resultado no remix: peça certa 43,0% -> 47,9% dos golpes, precisão 64,6% ->
+ * 62,0%, disparos duplos 82 -> 67; fixture dos kits segue 14/14 e a sintética
+ * densa mantém recall/precisão (uma peça de surdo a menos em 170 golpes).
  * v1.3 (bumbo): refratário de 95 ms — cadeia de bumbos com intervalos menores
  * que isso vira UM golpe só (o mais forte), porque é disparo duplo/vazamento
  * do baixo no stem, não toque separado (medido na "Memórias": 26 pares <90 ms,
@@ -49,7 +60,7 @@ function zcr(x,from,len){let z=0,prev=x[from]||0;const end=Math.min(x.length,fro
 // normalizada no melhor lag (0..1); sem clareza, não há fundamental confiável.
 function f0Prep(x,sr){const lp=lp2(x,sr,250),D=6,n=Math.floor(lp.length/D),d=new Float32Array(n);for(let i=0;i<n;i++)d[i]=lp[i*D];return {d,srD:sr/D};}
 function f0At(P,tSec){
- const d=P.d,srD=P.srD,start=Math.round((tSec+0.012)*srD),len=Math.floor(0.13*srD);
+ const d=P.d,srD=P.srD,start=Math.round((tSec+0.012)*srD),len=Math.floor(0.08*srD);
  const minLag=Math.max(2,Math.floor(srD/270)),maxLag=Math.ceil(srD/45);
  if(start<0||start+maxLag+len>=d.length)return {f0:0,clar:0};
  let e0=0;for(let i=0;i<len;i++)e0+=d[start+i]*d[start+i];if(e0<=1e-9)return {f0:0,clar:0};
@@ -76,11 +87,11 @@ function analyze(x,sr,opt={}){
  const events=[];let lastHit=null;
  for(const g of groups){
   const f=g.f,pk={low:peakAfter(E.low,f,6),mid:peakAfter(E.mid,f,6),high:peakAfter(E.high,f,6)},tot=pk.low+pk.mid+pk.high+1e-9;
-  /* Cauda do golpe anterior: grupo que chega <0,20 s depois do último golpe aceito com
-   * <20% da força dele é ressonância/rebote do sample, não um golpe novo — descarta.
-   * (Limite conhecido: nota fantasma real, muito quieta e colada num acento, pode cair
-   * nesta regra; golpes reais da fixture ficam a ≥0,25 s e não são tocados.) */
-  if(lastHit&&(f-lastHit.f)/fps<0.20&&tot<lastHit.tot*0.20)continue;
+  /* Cauda do golpe anterior: grupo que chega <0,10 s depois do último golpe aceito com
+   * <15% da força dele é ressonância/rebote do sample, não um golpe novo — descarta.
+   * (v1.4: a janela antiga de 0,20 s/20% apagava golpes reais em passagem densa —
+   * na "Caravelas" 88% dos golpes chegam a menos de 200 ms do anterior.) */
+  if(lastHit&&(f-lastHit.f)/fps<0.10&&tot<lastHit.tot*0.15)continue;
   const share={low:pk.low/tot,mid:pk.mid/tot,high:pk.high/tot},start=Math.max(0,f*hop-hop);
   // ataque preciso: primeiro ponto, na janela do quadro, onde |x| passa de 30% do pico local
   let t=start,pmax=0;for(let i=start;i<Math.min(x.length,start+3*hop);i++)pmax=Math.max(pmax,Math.abs(x[i]));for(let i=start;i<Math.min(x.length,start+3*hop);i++)if(Math.abs(x[i])>=pmax*.3){t=i;break;}
@@ -92,6 +103,7 @@ function analyze(x,sr,opt={}){
   const pfL=peakFrame(E.low,f,6),pfM=peakFrame(E.mid,f,6),pfH=peakFrame(E.high,f,6);
   const decL=decayFrames(E.low,pfL,0.25)/fps,decM=decayFrames(E.mid,pfM,0.25)/fps,decH=decayFrames(E.high,pfH,0.1)/fps;
   const susH=peakAfter(E.high,pfH+Math.round(0.15*fps),4)/(pk.high+1e-9),b24=peakAfter(E.b24,f,6)/tot;
+  const dropM=E.mid[Math.min(E.mid.length-1,pfM+5)]/(pk.mid+1e-9);
   const b8p=peakAfter(E.b8p,f,6)/tot,midS=pk.mid/(pk.high+1e-9);
   /* CASCO — uma só decisão por grupo (v1.0 emitia até 2-3 peças para um golpe só).
    * Família do ruído (caixa/aro): ataque de banda média curto e "áspero" (decM, zM).
@@ -102,7 +114,7 @@ function analyze(x,sr,opt={}){
   // aro x caixa: zM sozinho não separa nas duas fontes (caixa sintética chega a 1600);
   // aro = zM alto E (brilho 2-4 kHz do clique, real 0,37 × caixa <=0,14) OU ataque
   // curtíssimo (decM 0,023 nas duas fontes × caixa >=0,029).
-  if((g.bands.mid||g.bands.low)&&share.mid>=0.28&&decM<0.08&&zM>200)noise=(zM>500&&(b24>=0.25||decM<0.04))?'rim':'snare';
+  if((g.bands.mid||g.bands.low)&&share.mid>=0.28&&(decM<0.08||dropM<0.35)&&zM>200)noise=(zM>500&&(b24>=0.25||decM<0.04))?'rim':'snare';
   // Sem teto de decL: em passagem densa o envelope grave não decai entre golpes
   // vizinhos; quem barra a lavagem dos pratos aqui é share.low + onset grave próprio
   // + share.high<0,5 (conferido grupo a grupo nas duas fixtures).
@@ -141,11 +153,11 @@ function analyze(x,sr,opt={}){
   for(const o of out)events.push({time:t/sr,original:t/sr,piece:o.piece,amplitude:o.amp,confidence:+o.conf.toFixed(2)});
   if(out.length)lastHit={f,tot};
  }
- /* Piso de amplitude global: evento com <2,8% da força do golpe mais forte é
+ /* Piso de amplitude global: evento com <2,0% da força do golpe mais forte é
   * chocalho simpático/ressonância de sample, não golpe tocado (medido: extras dos
   * kits <=0,024 x golpe certo mais quieto 0,040; na fixture sintética, a caixa
   * fantasma intencional mais quieta fica em 0,033 — o piso a preserva). */
- if(events.length){const maxA=Math.max(...events.map(e=>e.amplitude));for(let i=events.length-1;i>=0;i--)if(events[i].amplitude<maxA*0.028)events.splice(i,1);}
+ if(events.length){const maxA=Math.max(...events.map(e=>e.amplitude));for(let i=events.length-1;i>=0;i--)if(events[i].amplitude<maxA*0.02)events.splice(i,1);}
  /* Refratário do bumbo (v1.3): cadeia de bumbos em que cada intervalo é menor
   * que KICK_REFRACTORY vira um golpe só — fica o mais forte (tempo e força
   * dele). É o disparo duplo do pedal e o vazamento do baixo no stem, que o
@@ -158,6 +170,15 @@ function analyze(x,sr,opt={}){
    else clusters.push({ev:e,lastT:e.time});}
   if(clusters.length<ks.length){const keep=new Set(clusters.map(c=>c.ev));
    for(let i=events.length-1;i>=0;i--)if(events[i].piece==='kick'&&!keep.has(events[i]))events.splice(i,1);}}
+ /* Refratário tonal (v1.4): cascos tonais (surdo/tons) repetidos a menos de
+  * 40 ms são ressonância do próprio sample lida como golpe novo — vira um
+  * golpe só, o mais forte (mesma lógica do refratário do bumbo, janela menor). */
+ {const ts=events.filter(e=>e.piece==='floor'||e.piece==='tom1'||e.piece==='tom2').sort((a,b)=>a.time-b.time),clusters=[];
+  for(const e of ts){const last=clusters[clusters.length-1];
+   if(last&&e.time-last.lastT<0.04){if(e.amplitude>last.ev.amplitude)last.ev=e;last.lastT=e.time;}
+   else clusters.push({ev:e,lastT:e.time});}
+  if(clusters.length<ts.length){const keep=new Set(clusters.map(c=>c.ev));
+   for(let i=events.length-1;i>=0;i--)if((events[i].piece==='floor'||events[i].piece==='tom1'||events[i].piece==='tom2')&&!keep.has(events[i]))events.splice(i,1);}}
  // prato longo repetido (2+ vizinhos a menos de 0,7 s) = condução (ride).
  // (A v1.0 também rebaixava ride isolado para crash; a v1.2 decide ride pelo "ping"
  // metálico no ataque, evidência direta — o rebaixamento destruiria esse acerto.)
