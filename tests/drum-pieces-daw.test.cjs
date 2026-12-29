@@ -1,12 +1,16 @@
 // Teste da entrega Bateria por peça → DAW (pedido do dono, 26/12/2026):
-// na tela separador-bateria.html, com as peças geradas, "Abrir peças na DAW"
-// e "Abrir MIDI na DAW" gravam os WAVs das peças E o mesmo MIDI do
-// "Baixar MIDI" num banco próprio (aps-drum-pieces-transfer-v1). A DAW
-// consome a entrega uma única vez: cria uma pista por peça, nomeada
-// (Bumbo, Caixa, …), e guarda o MIDI em aps-midi-file-transfer-v1 para o
-// botão "Corrigir golpes" abrir o MIDI e Sampler com os golpes no piano
-// roll (onde dá para apagar o golpe errado e ajustar a nota). Sem
-// resultado gerado, nada é gravado nem navegado.
+// na tela separador-bateria.html, com as peças geradas, os dois botões
+// gravam os WAVs das peças num banco próprio (aps-drum-pieces-transfer-v1),
+// mas SÓ o "Abrir MIDI na DAW" anexa o mesmo MIDI do "Baixar MIDI" à
+// entrega; o "Abrir peças na DAW" entrega midi: null (correção de
+// 28/12/2026: os dois botões faziam a mesma coisa e quem abria só as peças
+// recebia o MIDI junto sem pedir). A DAW consome a entrega uma única vez:
+// cria uma pista por peça, nomeada (Bumbo, Caixa, …); com MIDI na entrega,
+// guarda o MIDI em aps-midi-file-transfer-v1 e mostra o aviso para o botão
+// "Corrigir golpes" abrir o MIDI e Sampler com os golpes no piano roll
+// (onde dá para apagar o golpe errado e ajustar a nota); sem MIDI, não
+// mostra o aviso e descarta um MIDI pendente de uma abertura anterior.
+// Sem resultado gerado, nada é gravado nem navegado.
 // Rodar com: node tests/drum-pieces-daw.test.cjs
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -173,7 +177,7 @@ test('os botões novos moram na área de resultados e as versões de cache subir
  const pieces=bateriaHtml.indexOf('id="openPiecesDaw"');
  const midi=bateriaHtml.indexOf('id="openMidiDaw"');
  assert.ok(panel>-1&&zip>panel&&pieces>zip&&midi>pieces,'os botões ficam dentro do painel de resultados, depois dos downloads');
- assert.match(bateriaHtml,/separador-bateria\.js\?v=115/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=116/);
  assert.match(samplerHtml,/midi-sampler\.js\?v=434/);
  assert.match(bateria,/PIECES_DAW_DB='aps-drum-pieces-transfer-v1'/);
  assert.match(dawHtml,/aps-drum-pieces-transfer-v1/);
@@ -181,7 +185,7 @@ test('os botões novos moram na área de resultados e as versões de cache subir
  assert.match(samplerJs,/aps-midi-file-transfer-v1/);
 });
 
-test('emissor grava peças e MIDI juntos no banco próprio e só navega depois do commit',async()=>{
+test('emissor do botão de peças grava SÓ as peças (midi: null) no banco próprio e só navega depois do commit',async()=>{
  const db=database(),s=sender(db);
  await s.generate();
  await s.send(false);
@@ -192,8 +196,7 @@ test('emissor grava peças e MIDI juntos no banco próprio e só navega depois d
  assert.deepEqual(row.pieces.map(p=>p.id),['kick','snare','hat']);
  assert.deepEqual(row.pieces.map(p=>p.name),['Bumbo.wav','Caixa.wav','Chimbal fechado.wav']);
  assert.equal(await row.pieces[0].blob.text(),'wav:KICK');
- assert.equal(row.midi.name,'farol_bateria_bateria.mid');
- assert.deepEqual([...new Uint8Array(await row.midi.blob.arrayBuffer())],[77,84,104,100,1,2,3]);
+ assert.equal(row.midi,null,'o botão "Abrir peças na DAW" NÃO entrega o MIDI junto');
  assert.equal(s.navigations.length,1);
  assert.match(s.navigations[0].url,/daw\.html\?modulo=mixagem&importDrumPieces=1$/);
  assert.equal(s.navigations[0].commits,1,'a navegação só acontece depois do commit');
@@ -201,13 +204,15 @@ test('emissor grava peças e MIDI juntos no banco próprio e só navega depois d
  assert.equal(db.store(DRUMS_DB).records.size,0,'o banco separador→peças não é tocado');
 });
 
-test('o botão do MIDI grava a mesma entrega e navega pedindo a correção dos golpes',async()=>{
+test('o botão do MIDI grava peças e o MIDI juntos e navega pedindo a correção dos golpes',async()=>{
  const db=database(),s=sender(db);
  await s.generate();
  await s.send(true);
  const row=db.store(PIECES_DB).records.get('latest');
  assert.ok(row&&row.midi,'a entrega do MIDI inclui peças e MIDI juntos');
  assert.equal(row.pieces.length,3);
+ assert.equal(row.midi.name,'farol_bateria_bateria.mid');
+ assert.deepEqual([...new Uint8Array(await row.midi.blob.arrayBuffer())],[77,84,104,100,1,2,3],'é o mesmo MIDI do "Baixar MIDI"');
  assert.equal(s.navigations.length,1);
  assert.match(s.navigations[0].url,/importDrumPieces=1&editMidi=1/);
 });
@@ -262,6 +267,20 @@ test('entrega sem MIDI abre só as peças, sem aviso de correção',async()=>{
  assert.equal(e.state().tracks.length,3);
  assert.equal(db.store(MIDI_DB).records.size,0);
  assert.equal(e.el('apsDrumPiecesMidiNotice').hidden,true);
+});
+
+test('abertura simples depois de uma com MIDI esconde o aviso e descarta o MIDI pendente antigo',async()=>{
+ const db=database();seedPieces(db);
+ const e=editor(db);
+ await e.receive();
+ assert.equal(e.el('apsDrumPiecesMidiNotice').hidden,false,'a abertura com MIDI mostra o aviso de corrigir');
+ assert.ok(db.store(MIDI_DB).records.get('latest'),'o MIDI da primeira abertura fica pendente');
+ // Segunda abertura na mesma sessão, agora SÓ com peças (entrega sem MIDI):
+ seedPieces(db,{withMidi:false});
+ await e.receive();
+ assert.equal(e.state().tracks.length,6,'as peças das duas aberturas entram');
+ assert.equal(e.el('apsDrumPiecesMidiNotice').hidden,true,'o aviso do MIDI antigo some na abertura simples');
+ assert.equal(db.store(MIDI_DB).records.get('latest'),undefined,'o MIDI pendente antigo é descartado: não vaza para a abertura simples');
 });
 
 test('tocar numa peça decodifica só ela, uma única vez',async()=>{

@@ -416,14 +416,18 @@ async function importDrumsHandoff(){
 }
 importDrumsHandoff();
 
-/* ---------- Abrir na DAW: peças como pistas + MIDI para corrigir ----------
- * Os WAVs das peças e o MESMO MIDI do "Baixar MIDI" são gravados juntos num
- * banco próprio (aps-drum-pieces-transfer-v1, store sessions, chave latest) e
- * a DAW (daw.html?importDrumPieces=1) consome a entrega uma única vez: cria
- * uma pista por peça, nomeada, e guarda o MIDI para o botão "Corrigir
- * golpes" abrir o MIDI e Sampler com os golpes no piano roll. Mesmo padrão
- * resiliente do separador: só navega depois do commit e, se a conexão
- * estiver fechando, reabre o banco e tenta uma vez. */
+/* ---------- Abrir na DAW: peças como pistas (+ MIDI, só no botão do MIDI) ----------
+ * Os WAVs das peças são gravados num banco próprio
+ * (aps-drum-pieces-transfer-v1, store sessions, chave latest) e a DAW
+ * (daw.html?importDrumPieces=1) consome a entrega uma única vez: cria uma
+ * pista por peça, nomeada. O MESMO MIDI do "Baixar MIDI" só acompanha a
+ * entrega quando o botão é o "Abrir MIDI na DAW" — aí a DAW guarda o MIDI
+ * para o botão "Corrigir golpes" abrir o MIDI e Sampler com os golpes no
+ * piano roll. No botão "Abrir peças na DAW" a entrega vai SEM MIDI
+ * (midi: null): os dois botões faziam a mesma coisa e quem abria só as
+ * peças recebia o MIDI junto sem ter pedido. Mesmo padrão resiliente do
+ * separador: só navega depois do commit e, se a conexão estiver fechando,
+ * reabre o banco e tenta uma vez. */
 const PIECES_DAW_DB='aps-drum-pieces-transfer-v1';
 let sendingDaw=false;
 function openPiecesDawDb(){
@@ -436,14 +440,14 @@ function openPiecesDawDb(){
   r.onblocked=()=>reject(Error('O acesso ao armazenamento local está bloqueado por outra aba do APS. Feche as outras abas do estúdio e tente novamente.'));
  });
 }
-function piecesDelivery(){
+function piecesDelivery(includeMidi){
  const pieces=Object.entries(outputs||{}).map(([piece,blob])=>({id:piece,name:(D.NAMES[piece]||piece)+'.wav',type:'audio/wav',blob}));
- const midi=midiBlob?{name:baseName+'_bateria.mid',type:'audio/midi',blob:midiBlob}:null;
+ const midi=includeMidi&&midiBlob?{name:baseName+'_bateria.mid',type:'audio/midi',blob:midiBlob}:null;
  return {pieces,midi};
 }
 async function sendPiecesToDaw(editMidi){
  if(sendingDaw||!outputs)return;
- const {pieces,midi}=piecesDelivery();
+ const {pieces,midi}=piecesDelivery(editMidi);
  if(!pieces.length){phase('Abra a bateria por peça primeiro.',0,true);return;}
  sendingDaw=true;
  const btnP=$('openPiecesDaw'),btnM=$('openMidiDaw');

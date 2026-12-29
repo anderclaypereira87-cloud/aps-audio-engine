@@ -776,6 +776,24 @@ async function apsReceiveDrumPieces(){
     midiSaved=true;
    }catch(e){console.warn('MIDI da bateria não foi guardado:',e);}
    finally{try{mconn.db?.close();}catch{}}
+  }else{
+   // Abertura SEM MIDI (botão "Abrir peças na DAW" ou entrega combinada sem
+   // MIDI): nenhum MIDI novo entra — e um MIDI pendente de uma abertura
+   // anterior NÃO pode vazar para esta: o aviso some da tela e a entrega
+   // guardada em aps-midi-file-transfer-v1 é descartada, porque a abertura
+   // mais recente é a que vale (sem isso, o botão "Corrigir golpes" de uma
+   // abertura antiga continuava abrindo o MIDI velho).
+   const notice=$('apsDrumPiecesMidiNotice');if(notice)notice.hidden=true;
+   const mconn={db:null};
+   try{
+    mconn.db=await apsOpenDbResilient('aps-midi-file-transfer-v1');
+    await apsDbRun(mconn,'aps-midi-file-transfer-v1',db=>new Promise((resolve,reject)=>{
+     const tx=db.transaction('sessions','readwrite');
+     tx.objectStore('sessions').delete('latest');
+     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Não foi possível descartar o MIDI anterior.'));
+    }));
+   }catch(e){console.warn('MIDI anterior não foi descartado:',e);}
+   finally{try{mconn.db?.close();}catch{}}
   }
   const p=new URL(location.href);const editMidi=p.searchParams.has('editMidi');p.searchParams.delete('importDrumPieces');p.searchParams.delete('editMidi');p.searchParams.delete('openAll');history.replaceState(null,'',p.pathname+p.search+p.hash);
   if(midiSaved){

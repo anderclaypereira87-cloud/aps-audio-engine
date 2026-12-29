@@ -74,7 +74,7 @@ function seedPieces(context){
 }
 
 test('a versão de cache do separador-bateria.js subiu no HTML',()=>{
- assert.match(bateriaHtml,/separador-bateria\.js\?v=115/);
+ assert.match(bateriaHtml,/separador-bateria\.js\?v=116/);
 });
 
 test('a prévia NÃO usa elemento <audio> com Blob (a causa do "não toca")',()=>{
