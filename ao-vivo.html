@@ -1,0 +1,52 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="author" content="Anderclay Pereira Silva"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10131b"><title>Modo Ao Vivo · APS Audio Engine</title><link rel="manifest" href="./manifest.json"><link rel="icon" href="./icon-192.png"><link rel="stylesheet" href="./aps-live.css?v=390">
+<style>.meter{height:8px;background:#0f1320;border-radius:6px;overflow:hidden}.meter i{display:block;height:100%;background:#dbb66f;width:0}
+.note{font-size:30px;font-weight:850;color:#e5be74;text-align:center;min-height:40px}
+details{border:1px solid #2e3547;border-radius:10px;padding:8px 10px;margin:8px 0;background:#141927}
+summary{cursor:pointer;font-weight:700;color:#f0d69f}summary .mini{float:right}
+.mini{min-height:32px;padding:4px 10px;font-size:13px}.mini.on{background:#dbb66f;color:#151922}
+.prow{margin:8px 0}.prow label{display:block;font-size:13px;color:#c8cad0;margin-bottom:2px}
+.pads{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.pad{min-height:64px;font-size:15px;background:#232a3b;border:1px solid #5d4c2c;border-radius:14px;color:#f5d79e;font-weight:800;touch-action:none;user-select:none;-webkit-user-select:none}
+.pad.hit{background:#dbb66f;color:#151922}
+#chartView{white-space:pre-wrap;background:#0f1320;border:1px solid #444b58;border-radius:10px;padding:12px;font:700 19px/1.6 ui-monospace,monospace;max-height:46vh;overflow-y:auto}
+textarea{width:100%;min-height:90px;font-family:ui-monospace,monospace}
+.lat{font-size:13px;color:#a9adb7}</style></head><body><main id="liveRoot">
+<header><a href="./index.html">← APS</a><h1>🎤 Modo Ao Vivo</h1></header>
+<p class="mut">Instrumentos primeiro: ligue o baixo (ou violão/guitarra) e toque ouvindo os efeitos do APS na hora, bata nos pads da bateria com os kits do APS e acompanhe a cifra na tela. Voz ao vivo vem numa próxima etapa.</p>
+
+<section class="card"><h2>🎸 Instrumento com efeitos</h2>
+<div class="note" id="note">—</div>
+<div class="meter"><i id="lv"></i></div>
+<button class="big g" id="goIn" type="button">🎤 Começar a ouvir</button>
+<div class="row"><label>Preset <select id="preset"></select></label>
+<label>Entrada <input id="inGain" type="range" min="0" max="200" value="100" style="width:110px"></label>
+<label>Volume <input id="vol" type="range" min="0" max="100" value="80" style="width:110px"></label></div>
+<div id="fxList"></div>
+<div class="st" id="stIn"></div>
+<p class="lat" id="lat"></p>
+<p class="mut">A cadeia é a mesma dos canais da DAW (mesmos efeitos e parâmetros). <span class="warn">Use fone de ouvido</span>: no viva-voz, o som que sai volta para a entrada e microfona. A latência do navegador varia de aparelho para aparelho — veja a medida informada acima quando estiver ouvindo.</p>
+</section>
+
+<section class="card"><h2>🥁 Bateria nos pads</h2>
+<div class="row"><label>Kit <select id="kitSel"></select></label><button id="loadKit" type="button" class="g">Carregar kit</button></div>
+<div class="pads" id="pads"></div>
+<div class="st" id="stKit"></div>
+<p class="mut">Os mesmos samples acústicos da bateria por peça, com camadas de velocity e variações alternadas — toque mais forte ou mais fraco para mudar o som. Aperte o pad com o mouse ou o dedo; a força do toque vira velocity quando o aparelho informa a pressão.</p>
+</section>
+
+<section class="card"><h2>🎼 Cifra para tocar junto</h2>
+<div class="chord" id="chBig">—</div><div class="mut" style="text-align:center" id="chCf">o acorde aparece quando o instrumento estiver ouvindo</div>
+<div class="row"><label>Música <select id="chartSel"></select></label><label>BPM <input id="bpm" type="number" min="40" max="220" value="90" style="width:80px"></label><label>Linhas = <select id="barsLine"><option value="4">4 compassos</option><option value="2">2 compassos</option><option value="1">1 compasso</option></select></label><label>Transpor <select id="tr"></select></label></div>
+<div id="chartView"></div>
+<div class="row"><button id="playChart" type="button" class="g">▶ Rolar a cifra</button><a class="b" href="./palco.html">🎤 Modo palco</a><a class="b" href="./cifra-ao-vivo.html">🎸 Cifra ao vivo</a></div>
+<textarea id="chart" placeholder="Cifra da música. Ex.:&#10;G  D  Em  C&#10;Am  C  D  G"></textarea>
+<div class="st" id="stChart"></div>
+<p class="mut">As músicas vêm do seu repertório do Modo Palco (neste aparelho). O acorde grande é reconhecido do que você está tocando, com o mesmo motor da Cifra ao vivo: acordes maiores e menores; sétimas e invertidos aparecem como o acorde mais próximo.</p>
+</section>
+
+<p class="foot">APS Audio Engine · <b>Criado por Anderclay Pereira Silva</b></p></main>
+<script src="./aps-live.js?v=390"></script>
+<script src="./aps-fx-core.js?v=1"></script>
+<script src="./aps-drum-kit-map.js?v=120"></script>
+<script src="./aps-ao-vivo.js?v=1"></script>
+<script>if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("./sw.js").catch(()=>{});</script></body></html>
