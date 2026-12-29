@@ -42,7 +42,13 @@ window.APS_CHECKOUT_PRODUCTS = {
   pro_mensal:     { plan:'pro',     label:'APS Pro — mensal',     price:'R$ 19,90/mês' },
   pro_anual:      { plan:'pro',     label:'APS Pro — anual',      price:'R$ 199/ano' },
   estudio_mensal: { plan:'estudio', label:'APS Estúdio — mensal', price:'R$ 49,90/mês' },
-  estudio_anual:  { plan:'estudio', label:'APS Estúdio — anual',  price:'R$ 499/ano' }
+  estudio_anual:  { plan:'estudio', label:'APS Estúdio — anual',  price:'R$ 499/ano' },
+  // Avulso (29/12/2026): pacote de créditos que o Worker já vendia na tabela
+  // dele (kind 'one', credit 'separacoes') mas nenhuma tela oferecia. É a
+  // saída de quem está no Estúdio (o plano maior) e esgota a cota do ciclo:
+  // plan:'one' marca que NÃO é assinatura — a guarda nunca responde 'ja-tem'
+  // para ele, e a compra credita 'separacoes' na conta pelo webhook.
+  sep_nuvem_10:   { plan:'one',     label:'10 separações na nuvem', price:'R$ 9,90' }
 };
 window.APS_OWNER_EMAIL = window.APS_OWNER_EMAIL || 'anderclay.pereira87@gmail.com';
 window.APSCheckout = {
@@ -56,7 +62,7 @@ window.APSCheckout = {
     const raw = ctx.serverPlan || ctx.planName || 'free';
     if (ctx.owner === true || raw === 'dono' || (ctx.email && String(ctx.email).trim().toLowerCase() === window.APS_OWNER_EMAIL)) return { ok:false, reason:'dono' };
     const order = { free:0, pro:1, estudio:2 };
-    if ((order[raw] || 0) >= (order[prod.plan] || 0) && (order[raw] || 0) > 0 && ctx.planActive !== false) return { ok:false, reason:'ja-tem', plan:raw };
+    if (prod.plan !== 'one' && (order[raw] || 0) >= (order[prod.plan] || 0) && (order[raw] || 0) > 0 && ctx.planActive !== false) return { ok:false, reason:'ja-tem', plan:raw };
     return { ok:true };
   },
   // Monta o corpo do POST /checkout. Sem campo de valor: quem define o preço

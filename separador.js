@@ -250,6 +250,17 @@ async function runCloud(file,{signal}={}){
  let saved=readPendingJob();
  if(!saved){
   if(!file)throw Error('Escolha um arquivo de áudio primeiro.');
+  // ECONOMIA DE CRÉDITOS (29/12/2026): conferir ANTES de criar o pedido.
+  // A cota 'separacoes' do plano (concedida pelo Worker aps-pagamentos) é
+  // conferida no servidor via APSQuota.ensureStart — sem crédito, ele já
+  // mostra o bloqueio COM saída (upgrade direto para a cobrança do plano
+  // maior) e aqui o pedido nem é criado. Pedido SALVO sendo retomado não
+  // passa por esta conferência: ele já foi criado, e o débito dele acontece
+  // uma única vez, na conclusão (chargeJob, abaixo). Sem o módulo de cotas
+  // na página (ex.: script falhou), não trava o separador.
+  const quotaMod=window.APSQuota;
+  const gate=(quotaMod&&quotaMod.ensureStart)?await quotaMod.ensureStart():{ok:true};
+  if(!gate.ok)throw Error(gate.message||'Separação não iniciada.');
   // Arquivo grande é compactado para MP3 antes do envio (ver prepareUploadFile);
   // o pedido salvo continua com o nome original da música.
   const uploadFile=await prepareUploadFile(file,{signal});
@@ -306,7 +317,20 @@ async function runCloud(file,{signal}={}){
   blobsByStem[stem]=blob;
  }
  if(!Object.keys(blobsByStem).length)throw Error('A separação terminou, mas os tipos de pista retornados pelo serviço não foram reconhecidos.');
- rememberJob({...saved,status:'done'});
+ // ECONOMIA DE CRÉDITOS (29/12/2026): debitar DEPOIS do uso bem-sucedido —
+ // a separação terminou e as pistas baixaram. Qualquer falha ANTES deste
+ // ponto (envio, fila, download) sai por throw e NÃO debita. O débito é
+ // marcado no pedido (charged) para "Reabrir resultado" não debitar de
+ // novo; se o débito falhar por rede/servidor, charged fica false e a
+ // próxima abertura tenta outra vez — o resultado é entregue do mesmo
+ // jeito, porque o uso já aconteceu. A conta do dono nunca é debitada
+ // (chargeJob resolve isso pelo status do servidor).
+ let charged=!!saved.charged;
+ const quotaCharge=window.APSQuota;
+ if(quotaCharge&&quotaCharge.chargeJob){
+  try{ const q=await quotaCharge.chargeJob(saved); if(q&&q.charged)charged=true; }catch(e){}
+ }
+ rememberJob({...saved,status:'done',charged});
  return blobsByStem;
 }
 function selectedResultStems(){
@@ -574,6 +598,8 @@ $('newSeparation')?.addEventListener('click',()=>{
  if(waitingHandoff){if(applyHandoff(waitingHandoff,{fromPending:true}))readHandoffRow(true).catch(()=>{});return;}
  phase('Escolha a música para iniciar outra separação.',0);
 });
+// Saldo da cota de separações, visível antes de a pessoa gastar (aps-quota.js).
+if(window.APSQuota&&window.APSQuota.renderBalance)window.APSQuota.renderBalance();
 $('openDaw')?.addEventListener('click',openInDaw);
 $('openAllDaw')?.addEventListener('click',openAllInDaw);
 $('openDrums')?.addEventListener('click',openDrumsPieces);

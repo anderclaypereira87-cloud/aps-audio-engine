@@ -24,6 +24,7 @@ details{margin-top:28px;border:1px solid #455269;border-radius:14px;padding:12px
 <h2 class="step">2. Toque em separar</h2>
 <button id="start" type="button">♫ Separar agora</button>
 <button id="cancel" type="button" disabled class="smallbtn" style="background:#555;color:#f2f2f4">Pausar acompanhamento</button>
+<p id="apsQuotaLine" style="text-align:center;color:#dbcaab;font-size:14px;min-height:21px;margin:8px 0 0"></p>
 <p id="pendingNote" hidden style="font-size:14px;color:#dbcaab">Seu pedido está salvo neste aparelho. Você pode voltar a esta página e tocar em Continuar separação, sem reenviar a música. Pausar o acompanhamento mantém o pedido na fila do serviço.</p>
 <button id="newSeparation" type="button" hidden class="smallbtn" style="background:#555;color:#f2f2f4">Escolher outra música (o pedido anterior continua no serviço)</button>
 <div class="progress"><div class="bar" id="bar"></div></div>
@@ -61,7 +62,11 @@ details{margin-top:28px;border:1px solid #455269;border-radius:14px;padding:12px
 <script src="./aps-drum-pieces.js?v=110"></script>
 <script src="./aps-drum-kit-map.js?v=120"></script>
 <script src="./aps-share.js?v=270"></script>
-<script type="module" src="./separador.js?v=458"></script>
+<script src="./auth-config.js"></script>
+<script src="./aps-plans.js"></script>
+<script src="./aps-pay.js"></script>
+<script src="./aps-quota.js"></script>
+<script type="module" src="./separador.js?v=459"></script>
 <script>
 (function(){
  const list=document.getElementById('instList');

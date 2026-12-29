@@ -163,7 +163,7 @@ test('o botão mora no painel de resultados, os módulos da bateria são carrega
  assert.ok(panel>-1&&daw>panel&&all>daw,'o Abrir tudo na DAW fica no painel de resultados, depois do Abrir na DAW');
  assert.match(separadorHtml,/aps-drum-pieces\.js\?v=110/);
  assert.match(separadorHtml,/aps-drum-kit-map\.js\?v=120/);
- assert.match(separadorHtml,/separador\.js\?v=458/);
+ assert.match(separadorHtml,/separador\.js\?v=459/);
  assert.match(separadorJs,/ALL_DAW_DB='aps-drum-pieces-transfer-v1'/);
  assert.match(separadorJs,/combined:true/);
  assert.match(separadorJs,/importDrumPieces=1&openAll=1/);
