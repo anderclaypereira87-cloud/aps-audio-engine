@@ -78,6 +78,12 @@ export default {
       return referencia(request, env, origin || '');
     }
 
+    if (path === '/biblioteca/excluir') {
+      if (request.method !== 'POST') return json({ ok: false, error: 'Use POST.' }, 405, origin || '');
+      if (origin === null) return json({ ok: false, error: 'Origem não permitida.' }, 403, '');
+      return excluirDaBiblioteca(request, env, origin || '');
+    }
+
     return json({ ok: false, error: 'Caminho não encontrado.' }, 404, origin || '');
   }
 };
@@ -204,6 +210,75 @@ async function referencia(request, env, origin) {
     if (err?.mapped) return json({ ok: false, error: err.message }, err.http || 502, origin);
     return json({ ok: false, error: err.message || 'Não foi possível analisar a gravação agora. Tente novamente.' }, err.http || 502, origin);
   }
+}
+
+// ---- Biblioteca "Minhas músicas": exclusão do áudio no R2 -----------------
+// A tela apaga a linha no Supabase (RLS garante que é do dono); o objeto no R2
+// só some por aqui, com o login do dono provado: o token é validado no
+// Supabase e a linha da música é lida com o PRÓPRIO token do usuário, então
+// a RLS decide se aquela música é dele antes de qualquer exclusão.
+function supabaseConfig(env) {
+  const url = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
+  const key = String(env.SUPABASE_PUBLISHABLE_KEY || '');
+  return url && key ? { url, key } : null;
+}
+
+async function supabaseUser(env, token) {
+  const cfg = supabaseConfig(env);
+  if (!cfg || !token) return null;
+  const res = await fetch(cfg.url + '/auth/v1/user', {
+    headers: { apikey: cfg.key, Authorization: 'Bearer ' + token }
+  });
+  if (!res.ok) return null;
+  const user = await res.json().catch(() => null);
+  return user && user.id ? user : null;
+}
+
+async function excluirDaBiblioteca(request, env, origin) {
+  const cfg = supabaseConfig(env);
+  if (!cfg) {
+    return json({ ok: false, error: 'A biblioteca ainda não está configurada no servidor.' }, 503, origin);
+  }
+  if (!env.AUDIO) {
+    return json({ ok: false, error: 'Armazenamento de áudio indisponível.' }, 503, origin);
+  }
+  const auth = request.headers.get('Authorization') || '';
+  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+  if (!token) {
+    return json({ ok: false, error: 'Entre na sua conta para excluir músicas da biblioteca.' }, 401, origin);
+  }
+  const user = await supabaseUser(env, token);
+  if (!user) {
+    return json({ ok: false, error: 'Sessão inválida. Entre de novo na sua conta.' }, 401, origin);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: 'Envie um JSON válido.' }, 400, origin);
+  }
+  const id = String(body?.id || '');
+  if (!validId(id)) {
+    return json({ ok: false, error: 'Identificador da música inválido.' }, 400, origin);
+  }
+
+  // Lê a linha com o token do próprio usuário: a RLS só devolve se for dele.
+  const lookup = await fetch(
+    cfg.url + '/rest/v1/aps_maestro_songs?id=eq.' + encodeURIComponent(id) + '&select=id,r2_key',
+    { headers: { apikey: cfg.key, Authorization: 'Bearer ' + token } }
+  );
+  if (!lookup.ok) {
+    return json({ ok: false, error: 'Não foi possível conferir a música no servidor.' }, 502, origin);
+  }
+  const rows = await lookup.json().catch(() => []);
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row || !validId(String(row.r2_key || ''))) {
+    return json({ ok: false, error: 'Música não encontrada na sua biblioteca.' }, 404, origin);
+  }
+
+  await env.AUDIO.delete(String(row.r2_key));
+  return json({ ok: true, id }, 200, origin);
 }
 
 async function readReferenciaBody(request) {
