@@ -313,7 +313,7 @@ test('pinos: telas carregam aps-quota.js e mostram o saldo; separador confere e 
   assert.ok(iGate > -1 && iGate < iCreate, 'a conferência vem antes de criar o pedido');
   assert.ok(iCharge > -1 && iCharge < iDone, 'o débito vem na conclusão, junto de marcar o pedido pronto');
   const sw = read('sw.js');
-  assert.ok(sw.includes('aps-shell-4.0.30') && sw.includes("'aps-quota.js'"), 'SW novo serve o módulo de cotas');
+  assert.ok(sw.includes('aps-shell-4.0.31') && sw.includes("'aps-quota.js'"), 'SW novo serve o módulo de cotas');
 });
 
 test('pino: o Maestro segue sem débito — nada de APSQuota/consume no Lyria', () => {
