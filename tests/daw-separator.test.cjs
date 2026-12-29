@@ -113,9 +113,9 @@ test('UI Pro (aps-daw-pro.js): sem botão de loops; a aba Separador abre o paine
   assert.ok(daw.includes('aps-daw-pro.js?v=345'), 'daw.html fixa a versão nova da UI Pro');
 });
 
-test('SW registra os arquivos novos do separador na DAW e o cache é o 4.0.39', () => {
+test('SW registra os arquivos novos do separador na DAW e o cache é o 4.0.40', () => {
   const sw = read('sw.js');
-  assert.match(sw, /aps-shell-4\.0\.39/);
+  assert.match(sw, /aps-shell-4\.0\.40/);
   for (const f of ["'aps-daw-separator.js'", "'aps-drum-kit-map.js'", "'aps-drum-timbre.js'"]) {
     assert.ok(sw.includes(f), 'SW precarrega ' + f);
   }

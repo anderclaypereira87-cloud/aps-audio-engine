@@ -76,6 +76,13 @@ code{color:#f6d79b;overflow-wrap:anywhere}
  <details><summary>Detalhes técnicos</summary><p class="note">Servidor: <code id="apiBase"></code></p><pre id="diag" class="note" style="white-space:pre-wrap"></pre></details>
 </section>
 
+<section class="panel" aria-labelledby="vozOptTitle">
+ <h2 id="vozOptTitle">⭐ Voz Studio — opcional</h2>
+ <p class="note">Treinar a sua voz e converter guias com ela faz parte do opcional <b>Voz Studio</b>: <b>R$ 29,90/mês</b> sobre qualquer plano (Grátis, Pro ou Estúdio), com <b>1 voz treinada</b> e <b>10 conversões</b> por mês. O pagamento é por Pix, cartão ou boleto e libera sozinho após a confirmação.</p>
+ <div class="row"><button id="vozAssinarBtn" class="gold" type="button">Assinar o Voz Studio — R$ 29,90/mês</button></div>
+ <p class="note" id="apsVozQuotaLine" style="margin:8px 0 0"></p>
+</section>
+
 <section class="panel" aria-labelledby="s1">
  <h2 id="s1"><span class="num">1</span> Sua voz de referência</h2>
  <p class="note">Grave ou envie de <b>2 a 10 minutos</b> da sua voz, sem instrumental e sem eco (mínimo 20 segundos). WAV, MP3 ou M4A.</p>
@@ -166,6 +173,10 @@ code{color:#f6d79b;overflow-wrap:anywhere}
 </section>
 </main>
 
+<script src="auth-config.js?v=1"></script>
+<script src="aps-plans.js?v=455"></script>
+<script src="aps-pay.js?v=457"></script>
+<script src="aps-voz-quota.js?v=1"></script>
 <script>
 (() => {
 'use strict';
@@ -395,17 +406,43 @@ async function loadVoices() {
   try { const d = await api('/api/voices'); voices = d.voices || []; rapidoModels = d.rapidoModels || []; renderVoices(); renderRapido(); }
   catch (e) { handleErr('createStatus', e); }
 }
+// ---------- opcional Voz Studio (R$ 29,90/mês) ----------
+// Trava + cota do opcional: aps-voz-quota.js (APSVozQuota) sobre o Worker
+// aps-pagamentos (produto 'voz_studio_mensal', kind 'addon'). Conferir
+// ANTES de criar/converter (ensureStart) e debitar DEPOIS do sucesso
+// (charge). Dono: nunca conferido, debitado ou bloqueado. Se o módulo de
+// cota não carregar, bloqueia com aviso — nunca libera em silêncio.
+const vozJobOps = {}; // jobId -> 'treino' | 'conversao' (débito quando o job fica pronto)
+async function vozGate(op, statusEl) {
+  if (!window.APSVozQuota) { say(statusEl, 'Não foi possível verificar o seu Voz Studio agora. Tente novamente em instantes.', 'err'); return false; }
+  const r = await window.APSVozQuota.ensureStart(op);
+  if (!r.ok) say(statusEl, r.message || 'O Voz Studio é um opcional de R$ 29,90/mês.', 'err');
+  return r.ok;
+}
+async function vozChargeDirect(op) {
+  if (!window.APSVozQuota) return;
+  await window.APSVozQuota.charge(op);
+  window.APSVozQuota.renderBalance();
+}
+async function vozChargeFor(job) {
+  const op = job && vozJobOps[job.id];
+  if (!op) return;
+  delete vozJobOps[job.id];
+  await vozChargeDirect(op);
+}
+$('vozAssinarBtn').onclick = () => { if (window.APSCheckout) window.APSCheckout.open('voz_studio_mensal'); else location.assign('./planos.html'); };
 $('createMode').onchange = () => $('rapidoBox').classList.toggle('hidden', $('createMode').value !== 'rapido');
 $('createBtn').onclick = async () => {
   const name = $('voiceName').value.trim(), mode = $('createMode').value;
   if (name.length < 2) return say('createStatus', 'Dê um nome à sua voz.', 'err');
   if (!$('consent').checked) return say('createStatus', 'Marque a confirmação de que a voz é sua ou autorizada (passo 1).', 'err');
+  if (!(await vozGate('treino', 'createStatus'))) return;
   const btn = $('createBtn'); btn.disabled = true;
   try {
     if (mode === 'rapido') {
       const id = $('rapidoModel').value; if (!id) throw new Error('Escolha um modelo do Motor Rápido.');
       await api('/api/voices', { method: 'POST', headers: JSONH, body: JSON.stringify({ name, engine: 'rapido', rapidoModelId: id, consent: true }) });
-      say('createStatus', 'Voz “' + name + '” pronta para converter.', 'ok'); await loadVoices(); return;
+      say('createStatus', 'Voz “' + name + '” pronta para converter.', 'ok'); await loadVoices(); await vozChargeDirect('treino'); return;
     }
     if (!sample) throw new Error('Grave ou envie sua voz no passo 1 (mínimo 20 segundos).');
     if (!uploadedDataset) {
@@ -419,7 +456,7 @@ $('createBtn').onclick = async () => {
     if (!confirm('Iniciar o treino da voz “' + name + '”?\n\nO APS não cobra por isso, mas o Motor Treino pode consumir créditos da conta do servidor. Leva de 10 a 30 minutos.')) { say('createStatus', 'Treino não iniciado.'); return; }
     const d = await api('/api/voices', { method: 'POST', headers: JSONH, body: JSON.stringify({ name, engine: 'treino', datasetId: uploadedDataset, consent: true, confirmCost: true }) });
     say('createStatus', 'Treino iniciado. Você pode sair desta página; o status aparece em “Vozes salvas”.', 'ok');
-    await loadVoices(); watchJob(d.job.id);
+    await loadVoices(); vozJobOps[d.job.id] = 'treino'; watchJob(d.job.id);
   } catch (e) { handleErr('createStatus', e); }
   finally { btn.disabled = false; }
 };
@@ -435,6 +472,7 @@ function watchJob(id) {
       if (job.type === 'convert') say('convertStatus', statusText(job), job.status === 'erro' ? 'err' : job.status === 'pronto' ? 'ok' : '');
       if (job.status === 'pronto' || job.status === 'erro' || job.status === 'cancelado') {
         watching.delete(id);
+        if (job.status === 'pronto') await vozChargeFor(job); else delete vozJobOps[id]; // falha NÃO debita
         if (job.type === 'train') { loadVoices(); say('createStatus', job.status === 'pronto' ? 'Voz “' + job.voiceName + '” pronta! Vá para o passo 3.' : job.error, job.status === 'pronto' ? 'ok' : 'err'); }
         if (job.type === 'convert' && job.status === 'pronto') await showResult(job);
         $('convertBtn').disabled = false; loadJobs(); return;
@@ -487,6 +525,7 @@ $('convertBtn').onclick = async () => {
   const voiceId = $('voiceSelect').value;
   if (!voiceId) return say('convertStatus', 'Escolha uma voz pronta (crie uma no passo 2).', 'err');
   if (!guide) return say('convertStatus', 'Grave ou envie a guia antes de converter.', 'err');
+  if (!(await vozGate('conversao', 'convertStatus'))) return;
   const btn = $('convertBtn'); btn.disabled = true;
   try {
     say('convertStatus', 'Enviando guia…');
@@ -495,6 +534,7 @@ $('convertBtn').onclick = async () => {
     const v = voices.find(x => x.id === voiceId);
     const { job } = await api('/api/convert', { method: 'POST', headers: JSONH, body: JSON.stringify({ voiceId, guideId: up.id, pitch: +$('pitch').value, fidelity: +$('fidelity').value / 100, engine: $('engineSelect').value, confirmCost: true }) });
     pendingOriginal[job.id] = { blob: guide.file, name: guide.file.name, voice: v ? v.name : '' };
+    vozJobOps[job.id] = 'conversao';
     say('convertStatus', statusText(job)); watchJob(job.id);
   } catch (e) { handleErr('convertStatus', e); btn.disabled = false; }
 };
@@ -612,7 +652,33 @@ function receiveForDaw() {
 }
 if (!HOSTED && location.hash === '#receber-daw') { receiveForDaw(); return; }
 
+// Guia vinda do Separador ("Converter com a minha voz"): o separador grava
+// a pista de voz no IndexedDB 'aps-voz-guide-v1' (store 'guide', chave
+// 'latest') e navega para cá com ?guia=1. Uso único: lê, monta a guia no
+// passo 3 e apaga o registro. Só no site (a cópia servida pelo servidor
+// seguro não recebe a guia por aqui).
+async function ingestGuideFromSeparator() {
+  if (HOSTED) return;
+  try {
+    if (new URLSearchParams(location.search).get('guia') !== '1') return;
+    if (!window.indexedDB) return;
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('aps-voz-guide-v1', 1); r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('guide')) r.result.createObjectStore('guide'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    try {
+      const rec = await new Promise((res, rej) => { const rq = db.transaction('guide', 'readonly').objectStore('guide').get('latest'); rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
+      if (rec && rec.blob) {
+        await new Promise((res, rej) => { const tx = db.transaction('guide', 'readwrite'); tx.objectStore('guide').delete('latest'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+        const f = new File([rec.blob], rec.name || 'voz-separada.wav', { type: rec.type || rec.blob.type || 'audio/wav' });
+        await setGuide(f);
+        say('convertStatus', 'Guia recebida do Separador. Escolha a sua voz treinada e toque em Converter.', 'ok');
+        document.querySelector('[aria-labelledby="s3"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } finally { db.close(); }
+  } catch {}
+}
+
 window.APSVoz = { get api() { return API; }, results, checkConnection, buildDataset, zipStore, crc32 };
+if (!HOSTED && window.APSVozQuota) window.APSVozQuota.renderBalance();
+ingestGuideFromSeparator();
 checkConnection(false);
 })();
 </script>

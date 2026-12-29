@@ -29,10 +29,17 @@ button.alt{background:transparent;color:var(--gold);border:1px solid var(--gold)
   <button class="alt" data-p="estudio_anual">Assinar anual</button>
  </div>
 </div>
+<div class="c" style="margin-top:12px;border-color:var(--gold)"><h2>⭐ Opcional — Voz Studio</h2><div class="p">R$ 29,90<small>/mês</small></div>
+ <p class="mut">Some ao plano que você já tem (Grátis, Pro ou Estúdio) — não troca o seu plano.</p>
+ <ul><li>Clonagem da sua voz (treino de voz)</li><li>1 voz treinada por mês</li><li>10 conversões de guia por mês</li><li>Resultado com comparação A/B e envio à DAW</li></ul>
+ <button data-p="voz_studio_mensal">Assinar o opcional</button>
+ <p id="apsVozQuotaLine" style="color:#f5d591;font-size:14px;min-height:21px;margin:10px 0 0"></p>
+</div>
 <p class="mut" style="margin-top:24px">Pagamento via Pix, cartão ou boleto. O plano libera sozinho após a confirmação.</p>
 <script src="./aps-plans.js"></script>
 <script src="./auth-config.js"></script>
 <script src="./aps-pay.js"></script>
 <script src="./aps-quota.js"></script>
-<script>if(window.APSQuota)APSQuota.renderBalance();</script>
+<script src="./aps-voz-quota.js?v=1"></script>
+<script>if(window.APSQuota)APSQuota.renderBalance();if(window.APSVozQuota)APSVozQuota.renderBalance();</script>
 </body></html>

@@ -303,7 +303,7 @@ test('separador: débito que falha por rede não impede a entrega e fica para te
 /* ---------- Pinos estáticos das telas ---------- */
 test('pinos: telas carregam aps-quota.js e mostram o saldo; separador confere e debita nos pontos certos', () => {
   const sepHtml = read('separador.html');
-  const iPay = sepHtml.indexOf('./aps-pay.js'), iQuota = sepHtml.indexOf('./aps-quota.js'), iSep = sepHtml.indexOf('./separador.js?v=459');
+  const iPay = sepHtml.indexOf('./aps-pay.js'), iQuota = sepHtml.indexOf('./aps-quota.js'), iSep = sepHtml.indexOf('./separador.js?v=460');
   assert.ok(iPay > -1 && iQuota > iPay && iSep > iQuota, 'separador.html carrega conta/cotas antes do separador');
   assert.ok(sepHtml.includes('id="apsQuotaLine"'), 'separador mostra o saldo');
   const planos = read('planos.html');
@@ -316,7 +316,7 @@ test('pinos: telas carregam aps-quota.js e mostram o saldo; separador confere e 
   assert.ok(iGate > -1 && iGate < iCreate, 'a conferência vem antes de criar o pedido');
   assert.ok(iCharge > -1 && iCharge < iDone, 'o débito vem na conclusão, junto de marcar o pedido pronto');
   const sw = read('sw.js');
-  assert.ok(sw.includes('aps-shell-4.0.35') && sw.includes("'aps-quota.js'"), 'SW novo serve o módulo de cotas');
+  assert.ok(sw.includes('aps-shell-4.0.40') && sw.includes("'aps-quota.js'"), 'SW novo serve o módulo de cotas');
 });
 
 test('pino: fronteira dos módulos — o Lyria não chama /consume direto; o débito de músicas vive no módulo do Maestro', () => {

@@ -13,12 +13,12 @@ window.APSPay = {
     const r=await fetch(APS_PAY_URL+p,{method:m,headers:h,body:body&&JSON.stringify(body)}); const d=await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(d.error||'Erro'),{data:d}); return d; },
   async signup(d){ const r=await this.api('/customer','POST',d); if(r.token) localStorage.setItem('aps_pay_token',r.token); this.apply(r.status); return r; },
   async refresh(){ await this.session(); if(!this.token()){ this.lockToFree(); return null; } try{ const s=await this.api('/status'); this.apply(s); return s; }catch(e){ this.lockToFree(); return null; } },
-  lockToFree(){ if(!window.APS_PLANS) return; APS_PLANS.currentPlan='free'; APS_PLANS.planName='free'; APS_PLANS.serverPlan='free'; APS_PLANS.planActive=false; APS_PLANS.credits={}; APS_PLANS.owner=false; },
+  lockToFree(){ if(!window.APS_PLANS) return; APS_PLANS.currentPlan='free'; APS_PLANS.planName='free'; APS_PLANS.serverPlan='free'; APS_PLANS.planActive=false; APS_PLANS.credits={}; APS_PLANS.owner=false; APS_PLANS.addons={}; },
   async logout(){ const sb=await this.sb(); if(sb) await sb.auth.signOut(); this.sbToken=null; localStorage.removeItem('aps_pay_status'); this.lockToFree(); },
   apply(s){ if(!s||!window.APS_PLANS) return; // Status SÓ vale vindo do servidor (/status). Nada de plano guardado no navegador.
     APS_PLANS.currentPlan = (s.plan==='dono'||s.plan==='estudio') ? 'estudio' : (s.plan==='pro' ? 'pro' : 'free');
     if(window.APS_FREE_NOW&&APS_FREE_NOW()&&APS_PLANS.currentPlan==='free'){APS_PLANS.currentPlan='pro';}
-    APS_PLANS.planName = (window.APS_FREE_NOW&&APS_FREE_NOW()&&s.plan!=='dono')?'estudio':s.plan; APS_PLANS.serverPlan = s.plan; APS_PLANS.planActive = s.active; APS_PLANS.credits = s.credits||{}; APS_PLANS.owner = !!s.owner; }
+    APS_PLANS.planName = (window.APS_FREE_NOW&&APS_FREE_NOW()&&s.plan!=='dono')?'estudio':s.plan; APS_PLANS.serverPlan = s.plan; APS_PLANS.planActive = s.active; APS_PLANS.credits = s.credits||{}; APS_PLANS.owner = !!s.owner; APS_PLANS.addons = s.addons||{}; }
 };
 // TRANCA (26/12/2026): removida a aplicação do plano a partir de localStorage
 // ('aps_pay_status') na abertura da página — era o furo que deixava qualquer um
@@ -48,7 +48,16 @@ window.APS_CHECKOUT_PRODUCTS = {
   // saída de quem está no Estúdio (o plano maior) e esgota a cota do ciclo:
   // plan:'one' marca que NÃO é assinatura — a guarda nunca responde 'ja-tem'
   // para ele, e a compra credita 'separacoes' na conta pelo webhook.
-  sep_nuvem_10:   { plan:'one',     label:'10 separações na nuvem', price:'R$ 9,90' }
+  sep_nuvem_10:   { plan:'one',     label:'10 separações na nuvem', price:'R$ 9,90' },
+  // Opcional (29/12/2026): o Voz Studio vira add-on de assinatura mensal
+  // sobre QUALQUER plano — preço FECHADO em R$ 29,90/mês pelo dono via
+  // Muse ("você fecha o valor"). plan:'addon' marca que NÃO é plano: a
+  // guarda nunca compara com a ordem free<pro<estudio; quem bloqueia a
+  // compra repetida é o opcional já ativo no status do servidor
+  // (ctx.addons.voz.active). Na tabela do Worker é o produto
+  // 'voz_studio_mensal' (kind 'addon', cota de 1 treino + 10 conversões
+  // por ciclo nos créditos 'voz_treinos'/'voz_conversoes').
+  voz_studio_mensal: { plan:'addon', addon:'voz', label:'APS Voz Studio — opcional mensal', price:'R$ 29,90/mês' }
 };
 window.APS_OWNER_EMAIL = window.APS_OWNER_EMAIL || 'anderclay.pereira87@gmail.com';
 window.APSCheckout = {
@@ -61,6 +70,13 @@ window.APSCheckout = {
     ctx = ctx || {};
     const raw = ctx.serverPlan || ctx.planName || 'free';
     if (ctx.owner === true || raw === 'dono' || (ctx.email && String(ctx.email).trim().toLowerCase() === window.APS_OWNER_EMAIL)) return { ok:false, reason:'dono' };
+    // Opcional não é plano: não entra na comparação de ordem. Só não vende
+    // de novo para quem já está com ELE ativo no servidor.
+    if (prod.plan === 'addon') {
+      const ad = (ctx.addons || {})[prod.addon];
+      if (ad && ad.active) return { ok:false, reason:'ja-tem-opcional', addon:prod.addon };
+      return { ok:true };
+    }
     const order = { free:0, pro:1, estudio:2 };
     if (prod.plan !== 'one' && (order[raw] || 0) >= (order[prod.plan] || 0) && (order[raw] || 0) > 0 && ctx.planActive !== false) return { ok:false, reason:'ja-tem', plan:raw };
     return { ok:true };
@@ -115,7 +131,7 @@ window.APSCheckout = {
     let email = null;
     try { const s = await APSPay.session(); if (s && s.user && s.user.email) email = s.user.email; } catch (e) {}
     const P = window.APS_PLANS || {};
-    return { planName:P.planName, serverPlan:P.serverPlan, planActive:P.planActive, owner:P.owner, email };
+    return { planName:P.planName, serverPlan:P.serverPlan, planActive:P.planActive, owner:P.owner, addons:P.addons || {}, email };
   },
   // Fluxo completo até a etapa ANTERIOR à cobrança em si: guarda → POST
   // /checkout → descritor da próxima ação. Quem chama decide a navegação.
@@ -151,6 +167,7 @@ window.APSCheckout = {
       if (!g.ok) {
         if (g.reason === 'dono') this._notice('Conta do dono', 'Sua conta é vitalícia (cortesia Estúdio): nenhum plano é cobrado nela.');
         else if (g.reason === 'ja-tem') this._notice('Você já tem este plano', 'Seu plano atual (' + (g.plan === 'estudio' ? 'Estúdio' : 'Pro') + ') já cobre esta assinatura. Nada foi cobrado.');
+        else if (g.reason === 'ja-tem-opcional') this._notice('Voz Studio já ativo', 'O opcional Voz Studio já está ativo na sua conta. Nada foi cobrado.');
         return;
       }
       this._dialog(productKey, prod, ctx);
