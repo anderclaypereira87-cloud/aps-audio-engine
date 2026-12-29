@@ -131,5 +131,5 @@ test('estático: a DAW agenda cada fonte uma única vez (sem loop) no caminho do
 test('estático: o shell entrega o AutoPitch atualizado (arquivos no precache e CACHE atual)', () => {
   assert.ok(swJs.includes("'aps-autopitch.js'"), 'aps-autopitch.js deve estar na lista do SW');
   assert.ok(swJs.includes("'aps-autopitch-worklet.js'"), 'aps-autopitch-worklet.js deve estar na lista do SW');
-  assert.ok(/const CACHE='aps-shell-4\.0\.37'/.test(swJs), 'CACHE do shell deve ser aps-shell-4.0.37 nesta frente');
+  assert.ok(/const CACHE='aps-shell-4\.0\.38'/.test(swJs), 'CACHE do shell deve ser aps-shell-4.0.38 nesta frente');
 });

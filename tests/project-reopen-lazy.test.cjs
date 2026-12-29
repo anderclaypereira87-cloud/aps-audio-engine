@@ -213,7 +213,7 @@ test('a página liga a reabertura preguiçosa e as versões subiram',()=>{
  assert.match(as,/track\.apsLazyPiece=/,'applySession anexa o estado preguiçoso à pista');
  const rl=dawHtml.slice(dawHtml.indexOf('async function restoreLocal'),dawHtml.indexOf('async function saveProject'));
  assert.match(rl,/apsLazyTrackInfo\(blob\)/,'a sessão salva no aparelho também volta preguiçosa');
- assert.match(swJs,/aps-shell-4\.0\.37/);
+ assert.match(swJs,/aps-shell-4\.0\.38/);
  assert.match(dawHtml,/aps-cloud-projects\.js\?v=5/);
  assert.match(projetosHtml,/aps-cloud-projects\.js\?v=5/);
 });

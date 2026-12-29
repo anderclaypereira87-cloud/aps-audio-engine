@@ -95,9 +95,27 @@ test('DAW sem loops: painel e script da biblioteca saíram; o separador entrou n
   assert.ok(read('aps-loops.js').includes("root.APSPlan.deny('loops.biblioteca')"), 'a trava dos loops segue no arquivo, intocada');
 });
 
-test('SW registra os arquivos novos do separador na DAW e o cache é o 4.0.35', () => {
+test('UI Pro (aps-daw-pro.js): sem botão de loops; a aba Separador abre o painel do separador', () => {
+  const pro = read('aps-daw-pro.js');
+  // O defeito (29/12/2026): a UI Pro — a que o dono usa no celular — manteve
+  // o botão "🇧🇷 Loops" apontando para o painel removido (apsLoopsPanel) e
+  // não tinha caminho nenhum para o Separador, que só existia na UI clássica.
+  assert.ok(!pro.includes('apsLoopsPanel'), 'UI Pro não referencia o painel de loops removido');
+  assert.ok(!pro.includes('data-tab="loops"'), 'UI Pro não tem mais a aba de loops');
+  assert.ok(!pro.includes('🇧🇷 Loops'), 'o botão "🇧🇷 Loops" saiu da barra da UI Pro');
+  assert.ok(pro.includes("separador:()=>[$('apsSeparatorPanel')]"), 'o mapa de painéis da UI Pro adota o painel do separador');
+  assert.ok(pro.includes('data-tab="separador"'), 'a UI Pro tem a aba do separador');
+  assert.ok(pro.includes('✂️ Separador'), 'a aba usa o mesmo nome do painel (✂️ Separador)');
+  // O painel continua sendo o MESMO elemento nas duas interfaces: o módulo
+  // o preenche por id e a adoção da UI Pro só muda o elemento de lugar.
+  const daw = read('daw.html');
+  assert.ok(daw.includes('id="apsSeparatorPanel"'), 'o painel do separador segue no daw.html');
+  assert.ok(daw.includes('aps-daw-pro.js?v=345'), 'daw.html fixa a versão nova da UI Pro');
+});
+
+test('SW registra os arquivos novos do separador na DAW e o cache é o 4.0.38', () => {
   const sw = read('sw.js');
-  assert.match(sw, /aps-shell-4\.0\.37/);
+  assert.match(sw, /aps-shell-4\.0\.38/);
   for (const f of ["'aps-daw-separator.js'", "'aps-drum-kit-map.js'", "'aps-drum-timbre.js'"]) {
     assert.ok(sw.includes(f), 'SW precarrega ' + f);
   }
