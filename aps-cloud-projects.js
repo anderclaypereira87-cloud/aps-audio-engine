@@ -12,14 +12,22 @@
  * nenhuma configuração paralela. O .aps viaja em base64 dentro do jsonb "data",
  * porque o formato serializado do projeto é um ZIP binário.
  *
- * Limite prático: projetos acima de MAX_BYTES não sobem (ficam salvos no aparelho e o
- * painel avisa). Base64 infla ~33% e linhas gigantes no PostgREST ficam lentas.
+ * Limite prático: até MAX_BYTES (40 MB) o projeto sobe numa linha só, como sempre.
+ * Acima disso, ele sobe EM PARTES (PART_BYTES por pedaço) — é o que permite o
+ * projeto único da Caravelas (~161 MB) — até MAX_TOTAL_BYTES (256 MB): a linha
+ * do projeto vira um manifesto (encoding 'base64-parts', com os ids das partes)
+ * e cada parte é uma linha kind 'aps-project-part' na MESMA tabela, sem mudar
+ * o esquema. Acima do teto total, o projeto fica só no aparelho e o painel
+ * avisa. Base64 infla ~33% e linhas gigantes no PostgREST ficam lentas — por
+ * isso partes de 6 MB (~8 MB em base64 por linha).
  */
 (function(root){
 'use strict';
 const TABLE='aps_projects';
 const MAP_KEY='aps-cloud-projects-map-v1'; // localId -> {cloudId, at, size}
-const MAX_BYTES=40*1024*1024;              // teto do arquivo .aps para subir à nuvem
+const MAX_BYTES=40*1024*1024;              // até este tamanho, o .aps sobe numa linha só
+const PART_BYTES=6*1024*1024;              // tamanho de cada parte dos projetos grandes
+const MAX_TOTAL_BYTES=256*1024*1024;       // teto total do .aps (numa linha ou em partes)
 const SILENT_MIN_MS=5*60*1000;             // autosave: no mínimo 5 min entre envios do mesmo projeto
 const FALLBACK_MS=4000;                    // sem âncora na DAW: espera ela surgir até montar no alternativo
 
@@ -41,12 +49,56 @@ function buildPayload({b64,size,tracks,version}){
   return {format:'APS',kind:'aps-project',version:String(version||'2.3.0'),encoding:'base64',
     size:Number(size)||0,tracks:Number(tracks)||0,content:b64};
 }
+// Manifesto de um projeto grande: a linha do projeto não guarda o conteúdo,
+// e sim os ids das linhas-parte, na ordem de remontagem.
+function buildManifest({size,tracks,version,partIds}){
+  if(!Array.isArray(partIds)||!partIds.length)throw Error('Projeto em partes sem partes.');
+  return {format:'APS',kind:'aps-project',version:String(version||'2.3.0'),encoding:'base64-parts',
+    size:Number(size)||0,tracks:Number(tracks)||0,parts:partIds.length,partIds:partIds.map(String)};
+}
+// O que vai na coluna "data" de cada linha-parte.
+function buildPartPayload({b64,index,of}){
+  if(typeof b64!=='string'||!b64)throw Error('Parte do projeto vazia.');
+  return {format:'APS',kind:'aps-project-part',encoding:'base64',index:Number(index)||0,of:Number(of)||0,content:b64};
+}
 // Valida o que veio da nuvem antes de tentar abrir.
 function parsePayload(data){
   if(!data||typeof data!=='object')throw Error('Projeto da nuvem em formato desconhecido.');
-  if(data.format!=='APS'||data.encoding!=='base64'||typeof data.content!=='string'||!data.content)
+  if(data.format!=='APS')throw Error('Projeto da nuvem em formato desconhecido.');
+  if(data.encoding==='base64-parts'){
+    if(!Array.isArray(data.partIds)||!data.partIds.length||!(Number(data.size)>0))
+      throw Error('Projeto da nuvem em formato desconhecido.');
+    return data;
+  }
+  if(data.encoding!=='base64'||typeof data.content!=='string'||!data.content)
     throw Error('Projeto da nuvem em formato desconhecido.');
   return data;
+}
+// Como um .aps de "size" bytes sobe: numa linha só, em partes, ou não sobe.
+function planUpload(size){
+  const total=Number(size)||0;
+  if(total<=0)throw Error('Conteúdo do projeto vazio.');
+  if(total>MAX_TOTAL_BYTES)return {mode:'too-big',total,parts:0};
+  if(total<=MAX_BYTES)return {mode:'single',total,parts:1};
+  return {mode:'parts',total,parts:Math.ceil(total/PART_BYTES)};
+}
+// Divide os bytes do .aps em pedaços de PART_BYTES (o último pode ser menor).
+function splitChunks(bytes){
+  if(planUpload(bytes.length).mode==='too-big')throw Error('Projeto grande demais para a nuvem.');
+  const chunks=[];
+  for(let i=0;i<bytes.length;i+=PART_BYTES)chunks.push(bytes.subarray(i,Math.min(bytes.length,i+PART_BYTES)));
+  return chunks;
+}
+// Remonta os bytes a partir das partes, conferindo o tamanho total esperado.
+function joinChunks(chunks,total){
+  const out=new Uint8Array(Number(total)||0);
+  let off=0;
+  for(const c of chunks){
+    if(off+c.length>out.length)throw Error('Partes do projeto não conferem com o tamanho total.');
+    out.set(c,off);off+=c.length;
+  }
+  if(off!==out.length)throw Error('Faltam partes do projeto ('+off+' de '+out.length+' bytes).');
+  return out;
 }
 // Autosave não deve reenviar o mesmo conteúdo a cada minuto.
 function shouldSyncSilent(entry,now,size){
@@ -71,8 +123,9 @@ function mountPlan(snap){
   if(snap&&snap.projectsPage)return 'page';
   return 'watch';
 }
-const pure={bytesToB64,b64ToBytes,buildPayload,parsePayload,shouldSyncSilent,readMap,writeMap,mountPlan,
-  TABLE,MAP_KEY,MAX_BYTES,SILENT_MIN_MS,FALLBACK_MS};
+const pure={bytesToB64,b64ToBytes,buildPayload,buildManifest,buildPartPayload,parsePayload,
+  planUpload,splitChunks,joinChunks,shouldSyncSilent,readMap,writeMap,mountPlan,
+  TABLE,MAP_KEY,MAX_BYTES,PART_BYTES,MAX_TOTAL_BYTES,SILENT_MIN_MS,FALLBACK_MS};
 if(typeof module!=='undefined'&&module.exports){module.exports=pure;return;}
 
 // ---------------- Parte do navegador ----------------
@@ -96,34 +149,68 @@ async function session(){
 
 async function blobToB64(blob){return bytesToB64(new Uint8Array(await blob.arrayBuffer()));}
 
+// Envia as partes de um projeto grande, uma linha por pedaço. Se alguma
+// parte falhar, apaga as que já subiram (melhor esforço) e propaga o erro.
+async function uploadParts(s,bytes){
+  const chunks=splitChunks(bytes),ids=[];
+  try{
+    for(let i=0;i<chunks.length;i++){
+      const {data,error}=await s.sb.from(TABLE)
+        .insert({user_id:s.user.id,name:'',data:buildPartPayload({b64:bytesToB64(chunks[i]),index:i,of:chunks.length})})
+        .select('id').single();
+      if(error)throw error;
+      ids.push(data.id);
+    }
+  }catch(e){
+    if(ids.length){try{await s.sb.from(TABLE).delete().in('id',ids);}catch{}}
+    throw e;
+  }
+  return ids;
+}
+
 // Chamado pela DAW logo depois do salvamento local em "Meus Projetos".
 // Nunca lança: qualquer problema vira apenas uma nota no painel da nuvem.
 async function save(rec,blob,{silent=false}={}){
   try{
     if(!rec||!blob)return null;
-    if(blob.size>MAX_BYTES){
-      note('Projeto grande demais para a nuvem ('+(blob.size/1048576).toFixed(1)+' MB; limite de '+(MAX_BYTES/1048576)+' MB). Ele está salvo neste aparelho.');
+    const plan=planUpload(blob.size);
+    if(plan.mode==='too-big'){
+      note('Projeto grande demais para a nuvem ('+(blob.size/1048576).toFixed(1)+' MB; limite de '+(MAX_TOTAL_BYTES/1048576)+' MB). Ele está salvo neste aparelho.');
       return null;
     }
     const s=await session();
     if(!s)return null; // deslogado: fica só no aparelho, como sempre foi
     const store=root.localStorage,map=readMap(store),entry=map[rec.id];
     if(silent&&!shouldSyncSilent(entry,Date.now(),blob.size))return entry?{cloudId:entry.cloudId}:null;
-    const payload=buildPayload({b64:await blobToB64(blob),size:blob.size,tracks:rec.tracks});
-    let cloudId=entry&&entry.cloudId||null;
+    let cloudId=entry&&entry.cloudId||null,oldPartIds=[];
+    if(cloudId){
+      // Lê o manifesto anterior para apagar as partes dele ao final (o envio
+      // novo pode ter outra quantidade de partes).
+      const {data:old}=await s.sb.from(TABLE).select('data').eq('id',cloudId).single();
+      if(old&&old.data&&old.data.encoding==='base64-parts'&&Array.isArray(old.data.partIds))oldPartIds=old.data.partIds.map(String);
+    }
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    const partIds=plan.mode==='parts'?await uploadParts(s,bytes):[];
+    const payload=plan.mode==='parts'
+      ?buildManifest({size:blob.size,tracks:rec.tracks,partIds})
+      :buildPayload({b64:bytesToB64(bytes),size:blob.size,tracks:rec.tracks});
+    const dropParts=async()=>{if(partIds.length){try{await s.sb.from(TABLE).delete().in('id',partIds);}catch{}}};
     if(cloudId){
       const {data,error}=await s.sb.from(TABLE)
         .update({name:rec.name,data:payload,updated_at:new Date().toISOString()})
         .eq('id',cloudId).select('id');
-      if(error)throw error;
+      if(error){await dropParts();throw error;}
       if(!data||!data.length)cloudId=null; // linha sumiu (apagada em outro aparelho): cria de novo
     }
     if(!cloudId){
       const {data,error}=await s.sb.from(TABLE)
         .insert({user_id:s.user.id,name:rec.name,data:payload}).select('id').single();
-      if(error)throw error;
+      if(error){await dropParts();throw error;}
       cloudId=data.id;
     }
+    // Apaga as partes do envio anterior que o manifesto novo não usa mais.
+    const stale=oldPartIds.filter(id=>!partIds.includes(id));
+    if(stale.length){try{await s.sb.from(TABLE).delete().in('id',stale);}catch{}}
     map[rec.id]={cloudId,at:Date.now(),size:blob.size};
     writeMap(store,map);
     note('Nuvem: “'+rec.name+'” guardado na sua conta às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.');
@@ -138,15 +225,17 @@ async function save(rec,blob,{silent=false}={}){
 async function list(){
   const s=await session();
   if(!s)return null;
+  // Só projetos: as linhas-parte (kind 'aps-project-part') nunca são listadas.
   let r=await s.sb.from(TABLE)
-    .select('id,name,created_at,updated_at,size:data->>size,tracks:data->>tracks')
+    .select('id,name,created_at,updated_at,size:data->>size,tracks:data->>tracks,kind:data->>kind')
+    .eq('data->>kind','aps-project')
     .order('updated_at',{ascending:false}).limit(100);
   if(r.error){ // versões/formatos diferentes do PostgREST: tenta sem os campos do jsonb
     r=await s.sb.from(TABLE).select('id,name,created_at,updated_at')
       .order('updated_at',{ascending:false}).limit(100);
   }
   if(r.error)throw r.error;
-  return r.data||[];
+  return (r.data||[]).filter(row=>row.kind!=='aps-project-part');
 }
 
 // Baixa um projeto da nuvem, guarda na biblioteca local deste aparelho e abre na DAW.
@@ -157,7 +246,23 @@ async function open(cloudId){
   const {data,error}=await s.sb.from(TABLE).select('id,name,data').eq('id',cloudId).single();
   if(error)throw error;
   const payload=parsePayload(data.data);
-  const bytes=b64ToBytes(payload.content);
+  if(payload.kind==='aps-project-part')throw Error('Isto é uma parte de um projeto, não um projeto.');
+  let bytes;
+  if(payload.encoding==='base64-parts'){
+    // Projeto grande: baixa as partes na ordem do manifesto e remonta o .aps,
+    // conferindo o tamanho total antes de abrir.
+    const chunks=[];
+    for(const pid of payload.partIds){
+      const {data:part,error:perr}=await s.sb.from(TABLE).select('data').eq('id',pid).single();
+      if(perr)throw perr;
+      const pp=parsePayload(part&&part.data);
+      if(pp.kind!=='aps-project-part')throw Error('Parte do projeto em formato desconhecido.');
+      chunks.push(b64ToBytes(pp.content));
+    }
+    bytes=joinChunks(chunks,payload.size);
+  }else{
+    bytes=b64ToBytes(payload.content);
+  }
   const blob=new Blob([bytes],{type:'application/zip'});
   // Se este aparelho já tem o projeto correspondente, atualiza a mesma cópia local.
   const store=root.localStorage,map=readMap(store);
@@ -179,8 +284,13 @@ async function open(cloudId){
 async function remove(cloudId){
   const s=await session();
   if(!s)throw Error('Entre na sua conta para apagar projetos da nuvem.');
+  const {data:row}=await s.sb.from(TABLE).select('data').eq('id',cloudId).single();
   const {error}=await s.sb.from(TABLE).delete().eq('id',cloudId);
   if(error)throw error;
+  // Projeto em partes: apaga também as linhas-parte do manifesto.
+  if(row&&row.data&&row.data.encoding==='base64-parts'&&Array.isArray(row.data.partIds)&&row.data.partIds.length){
+    await s.sb.from(TABLE).delete().in('id',row.data.partIds.map(String));
+  }
   const store=root.localStorage,map=readMap(store);
   for(const k of Object.keys(map))if(map[k]&&map[k].cloudId===cloudId)delete map[k];
   writeMap(store,map);

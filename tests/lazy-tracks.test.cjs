@@ -167,7 +167,7 @@ test('a página liga o modo leve generalizado nos caminhos comuns e o cache subi
  const play=dawHtml.slice(dawHtml.indexOf('async function play()'),dawHtml.indexOf('function clearSources'));
  assert.match(play,/apsEnsureLazyForPlay\(\)/,'dar play carrega as pistas do modo leve');
  assert.match(dawHtml,/!\['buf','live','id','apsLazyPiece','apsLazyLoaded','apsLazyLoading'\]/,'o estado preguiçoso não vaza para o session.json');
- assert.match(swJs,/aps-shell-4\.0\.24/);
+ assert.match(swJs,/aps-shell-4\.0\.26/);
 });
 
 test('importar várias pistas longas não decodifica nenhuma na abertura',async()=>{
