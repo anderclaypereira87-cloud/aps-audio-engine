@@ -37,6 +37,9 @@ ul#planWarnings{color:#ffe1a3;font-size:14px;margin:8px 0 0;padding-left:18px}
 a.btn{display:flex;align-items:center;justify-content:center;min-height:52px;border-radius:13px;background:#e0aa33;color:#16181d;font-weight:800;text-decoration:none;padding:10px}
 a.btn.ghost{background:#1a2438;color:#f0dfae;border:1px solid #5a5142}
 .readout{font-size:20px;font-weight:800;color:#fff;text-align:center;margin:6px 0}
+.cutitem{display:flex;gap:8px;align-items:center;background:#141f36;border:1px solid #746344;border-radius:10px;padding:8px 10px;margin:8px 0 0;font-size:14px}
+.cutitem span{flex:1}
+.cutitem button{width:auto;min-height:40px;margin:0;padding:6px 12px;font-size:13px}
 </style></head><body><main>
 <div class="brand"><a href="./index.html">APS AUDIO ENGINE</a></div>
 <h1>🎬 Editor de vídeo</h1>
@@ -111,7 +114,41 @@ a.btn.ghost{background:#1a2438;color:#f0dfae;border:1px solid #5a5142}
       <button type="button" id="btnStartHere" class="ghost small">⏱ Começo neste ponto da prévia</button>
       <button type="button" id="btnEndHere" class="ghost small">⏱ Fim neste ponto da prévia</button>
     </div>
+
+    <p class="sub" style="color:#f4d99f;font-weight:700;font-size:15px;margin-top:18px">Cortar trechos do meio</p>
+    <p class="sub">Leve a prévia até o começo do trecho que você quer tirar e marque o início; depois vá até o fim do trecho e marque o fim. O trecho sai do vídeo e da música ao mesmo tempo.</p>
+    <div class="row">
+      <button type="button" id="btnCutMarkStart" class="ghost small">✂️ Marcar início do trecho aqui</button>
+      <button type="button" id="btnCutMarkEnd" class="ghost small" disabled>✂️ Marcar fim e cortar</button>
+    </div>
+    <button type="button" id="btnCutMarkCancel" class="ghost small" hidden>Cancelar a marcação</button>
+    <p class="meta" id="cutMarkStatus"></p>
+    <div id="cutsList"></div>
+    <p class="meta" id="cutsSummary"></p>
   </div>
+
+  <h2 style="margin-top:20px">🎞 Quadro a quadro — sincronia pelo olho</h2>
+  <p class="sub">Pause a prévia, ande um quadro por vez até parar no quadro exato da mão batendo ou da boca abrindo, e empurre o áudio com o ajuste fino até o som cair junto com a imagem.</p>
+  <p class="readout" id="frameReadout">0:00,00 · quadro 0</p>
+  <div class="row">
+    <button type="button" id="btnFrameBack" class="ghost small">⏮ Voltar 1 quadro</button>
+    <button type="button" id="btnFrameFwd" class="ghost small">Avançar 1 quadro ⏭</button>
+  </div>
+  <p class="sub" style="margin-top:12px">Ajuste fino do áudio neste ponto:</p>
+  <p class="readout" id="offsetReadout2">+0,00 s</p>
+  <div class="row">
+    <button type="button" class="ghost small" data-nudge="-0.1">−0,1</button>
+    <button type="button" class="ghost small" data-nudge="-0.02">−0,02</button>
+    <button type="button" class="ghost small" data-nudge="0.02">+0,02</button>
+    <button type="button" class="ghost small" data-nudge="0.1">+0,1</button>
+  </div>
+
+  <h2 style="margin-top:20px">⏩ Velocidade do vídeo</h2>
+  <p class="sub">Se o vídeo vai ficando para trás da música — ou passa na frente — aos poucos, mexa aqui: quem estica ou encolhe é o vídeo. A música não muda de andamento.</p>
+  <label class="field">Velocidade do vídeo · <output id="speedVal">1,00×</output>
+    <input type="range" id="speedRange" min="90" max="110" step="0.5" value="100"></label>
+  <p class="meta" id="speedText"></p>
+  <button type="button" id="btnSpeedReset" class="ghost small">Voltar para a velocidade normal (1,00×)</button>
 
   <h2 style="margin-top:20px">Mistura dos sons</h2>
   <div class="row">
@@ -156,5 +193,5 @@ a.btn.ghost{background:#1a2438;color:#f0dfae;border:1px solid #5a5142}
 <script src="./aps-auth.js"></script>
 <script src="./aps-maestro-library.js?v=1"></script>
 <script>if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("./sw.js").catch(()=>{});</script>
-<script type="module" src="./aps-video-editor.js?v=1"></script>
+<script type="module" src="./aps-video-editor.js?v=2"></script>
 </body></html>

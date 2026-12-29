@@ -1,13 +1,20 @@
 /* APS — Editor de vídeo com sincronização automática.
  * Fluxo guiado: vídeo → áudio do APS → sincronizar → prévia → pergunta do
- * corte → mistura → exportar no próprio aparelho. A sincronização usa o
- * motor já provado do APS (aps-video-sync.js, via aps-video-editor-core.js);
- * a exportação grava a prévia em tempo real com MediaRecorder (canvas +
- * WebAudio), então o formato final é o que o aparelho realmente suporta. */
+ * corte → mistura → exportar no próprio aparelho. Este editor é a evolução
+ * do recurso antigo de áudio e vídeo (Central de Mídia): a leitura do som
+ * usa o mesmo caminho dela (Mediabunny/WebCodecs, central-media/media-io.js)
+ * e o mesmo motor (aps-video-sync.js, via aps-video-editor-core.js), com o
+ * reforço musical dela quando o envelope não basta. A exportação grava a
+ * prévia em tempo real com MediaRecorder (canvas + WebAudio), então o
+ * formato final é o que o aparelho realmente suporta. */
 import {
-  buildEnvelope, syncFromEnvelopes, externalTimeAt, describeOffset,
+  buildEnvelope, syncFromEnvelopes, normalizeAlignment, externalTimeAt, describeOffset,
   clampTrim, presetGains, buildExportPlan, pickRecorderMime, outputSize,
   formatTime, formatSeconds,
+  normalizeCuts, keptSegments, keptDuration, cutAt, clampSpeed, describeSpeed,
+  videoToOutput, stepFrame, frameIndexAt, formatTimePrecise,
+  MIN_CUT_SECONDS, MIN_KEPT_SECONDS,
+  shouldTryExtraction, audioReadViaText, audioReadFailureMessage,
 } from './aps-video-editor-core.js';
 
 const $ = id => document.getElementById(id);
@@ -21,6 +28,7 @@ const state = {
   audioFile: null, audioName: '', audioBuffer: null, audioDuration: 0,
   offset: 0, rate: 1, synced: false, syncConfidence: 0,
   trimEnabled: false, trim: { start: 0, end: 0 },
+  cuts: [], cutMarkStart: null, speed: 1,
   mode: 'substituir', volNovo: 1, volOriginal: 0,
   exporting: false, resultUrl: null,
 };
@@ -57,6 +65,53 @@ function envelopeOf(buffer) {
   return buildEnvelope(channels, buffer.sampleRate);
 }
 
+/* ---- Leitura do som: a cadeia de caminhos (principal = o da Central) ----
+ * O caminho principal é EXATAMENTE o do recurso antigo de áudio e vídeo
+ * (Central de Mídia): inspectFile + readEnvelope de
+ * central-media/media-io.js — Mediabunny desempacota o arquivo e o
+ * WebCodecs decodifica a trilha em fluxo, sem decodeAudioData do arquivo
+ * inteiro. É esse caminho que leu o vídeo do dono que o decode direto não
+ * abria (MOV de iPhone, no Android e no Safari). Os demais caminhos só
+ * entram quando o principal falha, nesta ordem: decode direto do
+ * navegador; extração pelo conversor no aparelho (ffmpeg.wasm, só vídeo);
+ * e o reconhecimento musical da Central reforça a sincronização quando o
+ * envelope não basta — igual ao Worker da Central (media-worker.js). */
+let mediaIoPromise = null;
+function loadMediaIo() {
+  if (!mediaIoPromise) mediaIoPromise = import('./central-media/media-io.js');
+  return mediaIoPromise;
+}
+async function readEnvelopeProven(file, onProgress) {
+  const io = await loadMediaIo();
+  const info = await io.inspectFile(file);
+  const envelope = await io.readEnvelope(file, {
+    duration: info.duration, base: info.videoStart || 0, progress: onProgress || (() => {}),
+  });
+  return { envelope, info };
+}
+/* Devolve { envelope, via } ou lança o último erro. `decodedBuffer`, quando
+ * existe (o áudio do APS já decodificado para a prévia), é o caminho
+ * alternativo pronto, sem decodificar de novo. */
+async function readEnvelopeChain(file, { isVideo = false, decodedBuffer = null, onProgress, onStep } = {}) {
+  try {
+    const { envelope } = await readEnvelopeProven(file, onProgress);
+    return { envelope, via: 'principal' };
+  } catch (e1) {
+    try {
+      const buffer = decodedBuffer || (await decodeForEnvelope(file));
+      return { envelope: envelopeOf(buffer), via: 'alternativo' };
+    } catch (e2) {
+      if (!isVideo || !shouldTryExtraction(file)) throw e2;
+      if (onStep) onStep('extraido');
+      const { extractAudioTrack } = await import('./aps-video-extract.js');
+      const res = await extractAudioTrack(file, { onStatus: msg => stepStatus('syncStatus', msg) });
+      if (!res.ok) throw new Error(res.reason || 'O conversor alternativo falhou.');
+      const buffer = await decodeForEnvelope(res.blob);
+      return { envelope: envelopeOf(buffer), via: 'extraido' };
+    }
+  }
+}
+
 /* ---------------- Passo 1: vídeo ---------------- */
 const video = $('preview');
 function setVideo(file) {
@@ -67,6 +122,9 @@ function setVideo(file) {
   state.videoFile = file;
   state.videoUrl = URL.createObjectURL(file);
   state.synced = false; state.offset = 0; state.rate = 1;
+  state.cuts = []; state.cutMarkStart = null; state.speed = 1;
+  video.playbackRate = 1;
+  renderCuts(); renderSpeed();
   video.src = state.videoUrl;
   $('videoName').textContent = file.name || 'Vídeo gravado agora';
   $('stepAudio').hidden = false;
@@ -85,6 +143,8 @@ video.addEventListener('loadedmetadata', () => {
   }
   state.trim = { start: 0, end: state.videoDuration };
   syncTrimInputs();
+  renderCuts();
+  updateFrameReadout();
   $('videoMeta').textContent = 'Duração ' + formatTime(state.videoDuration) +
     (state.videoWidth ? ' · ' + state.videoWidth + '×' + state.videoHeight : '');
   $('stepPreview').hidden = false;
@@ -224,15 +284,41 @@ $('btnSync').addEventListener('click', async () => {
   bar.hidden = false; bar.value = 0;
   stepStatus('syncStatus', 'Ouvindo o vídeo e o áudio para encontrar o ponto certo…');
   try {
-    const videoBuf = await decodeForEnvelope(state.videoFile);
+    const videoRead = await readEnvelopeChain(state.videoFile, {
+      isVideo: true,
+      onProgress: f => { bar.value = f * 0.2; },
+      onStep: () => stepStatus('syncStatus', 'Os caminhos normais não leram o som deste vídeo. Tentando o conversor no próprio aparelho…'),
+    });
     bar.value = 0.25;
-    const videoEnv = envelopeOf(videoBuf);
-    const audioEnv = envelopeOf(state.audioBuffer);
+    const audioRead = await readEnvelopeChain(state.audioFile, {
+      isVideo: false, decodedBuffer: state.audioBuffer,
+      onProgress: f => { bar.value = 0.25 + f * 0.15; },
+    });
     bar.value = 0.4;
     await new Promise(r => setTimeout(r, 30));
-    const result = syncFromEnvelopes(videoEnv, audioEnv, {
-      onProgress: f => { bar.value = 0.4 + f * 0.6; },
+    let result = syncFromEnvelopes(videoRead.envelope, audioRead.envelope, {
+      onProgress: f => { bar.value = 0.4 + f * 0.55; },
     });
+    let viaMusical = false;
+    if (!result.ok && state.videoDuration > 5 && state.audioDuration > 5) {
+      /* Mesmo reforço da Central de Mídia: quando o volume não basta,
+       * reconhecer a música pelos acordes (media-worker.js faz igual). */
+      try {
+        stepStatus('syncStatus', 'O volume não bastou para casar. Tentando reconhecer a música pelos acordes…');
+        const [fpMod, mfMod, io] = await Promise.all([
+          import('./central-media/advanced/read-music-fingerprint.js'),
+          import('./central-media/advanced/music-fingerprint.js'),
+          loadMediaIo(),
+        ]);
+        const vInfo = await io.inspectFile(state.videoFile).catch(() => null);
+        const videoFp = await fpMod.readMusicFingerprint(state.videoFile, {
+          duration: state.videoDuration, base: vInfo ? vInfo.videoStart || 0 : 0,
+        });
+        const audioFp = await fpMod.readMusicFingerprint(state.audioFile, { duration: state.audioDuration });
+        const musical = normalizeAlignment(mfMod.analyzeMusicalAlignment(videoFp, audioFp));
+        if (musical.ok) { result = musical; viaMusical = true; }
+      } catch { /* fica o resultado do envelope */ }
+    }
     bar.value = 1;
     if (result.ok) {
       state.offset = result.offsetSeconds;
@@ -243,6 +329,8 @@ $('btnSync').addEventListener('click', async () => {
         (result.driftSeconds && Math.abs(result.driftSeconds) > 0.02
           ? ' Também corrigi uma diferença de velocidade de ' + formatSeconds(result.driftSeconds) + ' ao longo do vídeo.'
           : '') +
+        (viaMusical ? ' Encontrei comparando os acordes da música.' : '') +
+        ' ' + audioReadViaText(videoRead.via) +
         ' Ouça a prévia e ajuste se precisar.');
     } else {
       state.synced = false;
@@ -250,8 +338,7 @@ $('btnSync').addEventListener('click', async () => {
     }
   } catch (e) {
     state.synced = false;
-    stepStatus('syncStatus', 'Não consegui ler o som deste vídeo neste navegador (' + (e && e.message || 'formato não lido') +
-      '). A sincronização automática fica indisponível para este arquivo — use o ajuste manual e a prévia.', true);
+    stepStatus('syncStatus', audioReadFailureMessage(), true);
   } finally {
     btn.disabled = false;
     setTimeout(() => { bar.hidden = true; }, 600);
@@ -262,8 +349,11 @@ $('btnSync').addEventListener('click', async () => {
   }
 });
 function renderOffset() {
-  $('offsetReadout').textContent = (state.offset >= 0 ? '+' : '−') + formatSeconds(state.offset) +
+  const txt = (state.offset >= 0 ? '+' : '−') + formatSeconds(state.offset) +
     (state.synced ? ' (automático)' : ' (manual)');
+  $('offsetReadout').textContent = txt;
+  const r2 = $('offsetReadout2');
+  if (r2) r2.textContent = txt;
 }
 for (const btn of document.querySelectorAll('[data-nudge]')) {
   btn.addEventListener('click', () => {
@@ -285,7 +375,7 @@ renderOffset();
  * Os dois ganhos alimentam os alto-falantes E o destino de gravação usado
  * na exportação — a prévia é exatamente o que será exportado. */
 let graph = null; // { elSource, gOrig, gNovo, master, streamDest }
-let srcNode = null, srcStartCtx = 0, srcStartExt = 0, guardTimer = 0;
+let srcNode = null, srcStartCtx = 0, srcStartExt = 0, srcStartVideo = 0, guardTimer = 0;
 
 function ensureGraph() {
   if (graph) return graph;
@@ -330,19 +420,25 @@ function startPreviewAudio() {
   src.playbackRate.value = state.rate;
   src.connect(graph.gNovo);
   if (ext < -0.02) {
-    const delay = -ext / state.rate;
+    // A música ainda vai entrar: ela avança `rate` por segundo real enquanto
+    // o vídeo avança `speed` — o atraso até o ponto zero usa os dois.
+    const delay = -ext / (state.rate * state.speed);
     src.start(ctx.currentTime + delay, 0);
     srcStartCtx = ctx.currentTime + delay; srcStartExt = 0;
+    srcStartVideo = video.currentTime - ext / state.rate;
   } else if (ext < dur) {
     src.start(0, ext);
     srcStartCtx = ctx.currentTime; srcStartExt = ext;
+    srcStartVideo = video.currentTime;
   } else {
     return; // o áudio novo já acabou neste ponto do vídeo
   }
   srcNode = src;
   guardTimer = setInterval(() => {
     if (!srcNode || video.paused) return;
-    const expected = externalTimeAt(video.currentTime, state.offset, state.rate);
+    // Posição esperada da música a partir da âncora: o vídeo anda a `speed`
+    // e a música a `rate` — a relação é pelo tempo real decorrido.
+    const expected = srcStartExt + state.rate * (video.currentTime - srcStartVideo) / state.speed;
     const actual = srcStartExt + (actx.currentTime - srcStartCtx) * state.rate;
     if (Math.abs(expected - actual) > 0.09) startPreviewAudio();
   }, 250);
@@ -353,20 +449,36 @@ function restartPreviewAudio() {
 video.addEventListener('play', () => {
   try { ensureGraph(); } catch { /* sem WebAudio, o vídeo toca o som original sozinho */ }
   if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
-  const t = effectiveTrim();
-  if (video.currentTime < t.start - 0.02 || video.currentTime >= t.end - 0.02) {
-    video.currentTime = t.start;
-    return; // o 'seeked' + novo play cuidam do áudio
+  video.playbackRate = state.speed;
+  const segs = currentSegments();
+  if (segs.length) {
+    const first = segs[0], last = segs[segs.length - 1];
+    if (video.currentTime < first.start - 0.02 || video.currentTime >= last.end - 0.02) {
+      video.currentTime = first.start;
+      return; // o 'seeked' + novo play cuidam do áudio
+    }
+    const c = cutAt(video.currentTime, currentCuts());
+    if (c) { video.currentTime = c.end; return; }
   }
   startPreviewAudio();
 });
 video.addEventListener('pause', () => { if (!state.exporting) stopPreviewAudio(); });
-video.addEventListener('seeked', () => { if (!video.paused) startPreviewAudio(); });
+video.addEventListener('seeked', () => {
+  updateFrameReadout();
+  if (!video.paused) startPreviewAudio();
+});
 video.addEventListener('timeupdate', () => {
-  const t = effectiveTrim();
-  if (!video.paused && video.currentTime >= t.end - 0.02) {
-    if (state.exporting) finishExport();
-    else { video.pause(); video.currentTime = t.start; }
+  updateFrameReadout();
+  const segs = currentSegments();
+  if (segs.length && !video.paused) {
+    const lastEnd = segs[segs.length - 1].end;
+    if (video.currentTime >= lastEnd - 0.02) {
+      if (state.exporting) finishExport();
+      else { video.pause(); video.currentTime = segs[0].start; }
+    } else {
+      const c = cutAt(video.currentTime, currentCuts());
+      if (c) video.currentTime = c.end; // pula o trecho cortado; o 'seeked' reancora o áudio novo
+    }
   }
   if (state.exporting) updateExportProgress();
 });
@@ -374,12 +486,23 @@ function effectiveTrim() {
   if (state.trimEnabled) return state.trim;
   return { start: 0, end: state.videoDuration || 0, duration: state.videoDuration || 0 };
 }
+/* Os cortes do meio vivem dentro da resposta "sim" da pergunta do corte:
+ * com o corte desligado, vale o vídeo inteiro, sem nenhum corte. */
+function currentCuts() {
+  if (!state.trimEnabled) return [];
+  const t = effectiveTrim();
+  return normalizeCuts(state.cuts, t.start, t.end);
+}
+function currentSegments() {
+  return keptSegments(effectiveTrim(), currentCuts());
+}
 
 /* ---------------- A pergunta do corte ---------------- */
 $('btnCutYes').addEventListener('click', () => {
   state.trimEnabled = true;
   state.trim = clampTrim(state.videoDuration, 0, state.videoDuration);
   syncTrimInputs();
+  renormalizeCuts();
   $('trimCard').hidden = false;
   $('askCutStatus').textContent = 'Corte ligado: ajuste o começo e o fim abaixo. A prévia já respeita o corte.';
   updatePlan();
@@ -407,18 +530,141 @@ function onTrimInput() {
   state.trim = t;
   $('trimStartVal').textContent = formatTime(t.start);
   $('trimEndVal').textContent = formatTime(t.end);
+  renormalizeCuts();
   updatePlan();
 }
 $('trimStart').addEventListener('input', onTrimInput);
 $('trimEnd').addEventListener('input', onTrimInput);
 $('btnStartHere').addEventListener('click', () => {
   state.trim = clampTrim(state.videoDuration, video.currentTime, state.trim.end);
-  syncTrimInputs(); updatePlan();
+  syncTrimInputs(); renormalizeCuts(); updatePlan();
 });
 $('btnEndHere').addEventListener('click', () => {
   state.trim = clampTrim(state.videoDuration, state.trim.start, video.currentTime);
-  syncTrimInputs(); updatePlan();
+  syncTrimInputs(); renormalizeCuts(); updatePlan();
 });
+
+/* ---------------- Cortes do meio ----------------
+ * Marcar início na prévia → marcar fim → o trecho entra na lista. A prévia
+ * pula os trechos cortados e a exportação usa o mesmo mapa (o trecho sai
+ * do vídeo e da trilha ao mesmo tempo). */
+function renormalizeCuts() {
+  state.cuts = normalizeCuts(state.cuts, state.trim.start, state.trim.end);
+  if (state.cutMarkStart !== null &&
+      (state.cutMarkStart < state.trim.start || state.cutMarkStart > state.trim.end)) {
+    state.cutMarkStart = null;
+  }
+  renderCuts();
+}
+function renderCuts() {
+  const list = $('cutsList');
+  if (!list) return;
+  const cuts = normalizeCuts(state.cuts, state.trim.start, state.trim.end);
+  list.innerHTML = '';
+  cuts.forEach((c, i) => {
+    const row = document.createElement('div');
+    row.className = 'cutitem';
+    const span = document.createElement('span');
+    span.textContent = '✂️ Trecho fora: ' + formatTimePrecise(c.start) + ' → ' + formatTimePrecise(c.end) +
+      ' (' + formatSeconds(c.end - c.start) + ')';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ghost';
+    btn.textContent = 'Desfazer';
+    btn.addEventListener('click', () => {
+      state.cuts.splice(i, 1);
+      renderCuts();
+      updatePlan();
+    });
+    row.append(span, btn);
+    list.append(row);
+  });
+  const removed = cuts.reduce((a, c) => a + (c.end - c.start), 0);
+  $('cutsSummary').textContent = cuts.length
+    ? cuts.length + (cuts.length === 1 ? ' trecho cortado' : ' trechos cortados') +
+      ' · sai ' + formatSeconds(removed) + ' · sobra ' + formatSeconds(keptDuration(state.trim, cuts)) + ' de vídeo'
+    : 'Nenhum trecho do meio cortado por enquanto.';
+  const marking = state.cutMarkStart !== null;
+  $('btnCutMarkEnd').disabled = !marking;
+  $('btnCutMarkCancel').hidden = !marking;
+  $('cutMarkStatus').textContent = marking
+    ? 'Início marcado em ' + formatTimePrecise(state.cutMarkStart) + '. Agora leve a prévia até o fim do trecho e toque em "Marcar fim e cortar".'
+    : '';
+}
+$('btnCutMarkStart').addEventListener('click', () => {
+  const t = effectiveTrim();
+  state.cutMarkStart = Math.min(Math.max(video.currentTime, t.start), t.end);
+  renderCuts();
+});
+$('btnCutMarkCancel').addEventListener('click', () => {
+  state.cutMarkStart = null;
+  renderCuts();
+});
+$('btnCutMarkEnd').addEventListener('click', () => {
+  if (state.cutMarkStart === null) return;
+  const t = effectiveTrim();
+  const a = state.cutMarkStart;
+  const b = Math.min(Math.max(video.currentTime, t.start), t.end);
+  const cut = { start: Math.min(a, b), end: Math.max(a, b) };
+  state.cutMarkStart = null;
+  if (cut.end - cut.start < MIN_CUT_SECONDS) {
+    stepStatus('cutMarkStatus', 'Esse trecho é curto demais para cortar. Marque um início e um fim mais distantes.', true);
+    renderCuts();
+    return;
+  }
+  const candidate = normalizeCuts([...state.cuts, cut], t.start, t.end);
+  if (keptDuration(t, candidate) < MIN_KEPT_SECONDS) {
+    stepStatus('cutMarkStatus', 'Esse corte deixaria o vídeo curto demais. Desfaça algum trecho antes.', true);
+    renderCuts();
+    return;
+  }
+  state.cuts = candidate;
+  renderCuts();
+  updatePlan();
+  stepStatus('cutMarkStatus', 'Trecho cortado: ' + formatTimePrecise(cut.start) + ' → ' + formatTimePrecise(cut.end) + '. A prévia já pula esse pedaço.');
+});
+renderCuts();
+
+/* ---------------- Quadro a quadro ---------------- */
+function updateFrameReadout() {
+  const el = $('frameReadout');
+  if (!el) return;
+  el.textContent = formatTimePrecise(video.currentTime) + ' · quadro ' + frameIndexAt(video.currentTime);
+}
+function stepByFrame(dir) {
+  if (!state.videoFile) return;
+  video.pause();
+  video.currentTime = stepFrame(video.currentTime, dir, state.videoDuration);
+  updateFrameReadout();
+}
+$('btnFrameBack').addEventListener('click', () => stepByFrame(-1));
+$('btnFrameFwd').addEventListener('click', () => stepByFrame(1));
+updateFrameReadout();
+
+/* ---------------- Velocidade do vídeo ----------------
+ * A música é a referência e não muda de andamento: quem estica ou encolhe
+ * é o vídeo (playbackRate do elemento, na prévia e na exportação). */
+function renderSpeed() {
+  const pct = Math.round(state.speed * 1000) / 10;
+  $('speedRange').value = String(Math.round(state.speed * 100));
+  $('speedVal').textContent = String(pct.toFixed(1)).replace('.', ',') + '×';
+  $('speedText').textContent = describeSpeed(state.speed);
+}
+$('speedRange').addEventListener('input', e => {
+  state.speed = clampSpeed(Number(e.target.value) / 100);
+  video.playbackRate = state.speed;
+  renderSpeed();
+  restartPreviewAudio();
+  updatePlan();
+});
+$('btnSpeedReset').addEventListener('click', () => {
+  state.speed = 1;
+  video.playbackRate = 1;
+  renderSpeed();
+  restartPreviewAudio();
+  updatePlan();
+});
+renderSpeed();
 
 /* ---------------- Mistura ---------------- */
 for (const btn of document.querySelectorAll('[data-mode]')) {
@@ -452,6 +698,7 @@ function currentPlan() {
     videoDuration: state.videoDuration, audioDuration: state.audioDuration,
     offsetSeconds: state.offset, rate: state.rate,
     trimStart: t.start, trimEnd: t.end,
+    cuts: currentCuts(), speed: state.speed,
     volNovo: state.volNovo, volOriginal: state.volOriginal,
   });
 }
@@ -464,7 +711,9 @@ function updatePlan() {
   box.hidden = false;
   $('planSummary').textContent = 'Vídeo final: ' + formatTime(plan.outDuration) +
     ' · áudio novo ' + Math.round(plan.gains.novo * 100) + '% · som original ' + Math.round(plan.gains.original * 100) + '%' +
-    (state.trimEnabled ? ' · com corte' : ' · sem corte');
+    (state.trimEnabled ? ' · com corte' : ' · sem corte') +
+    (plan.cuts.length ? ' · ' + plan.cuts.length + (plan.cuts.length === 1 ? ' trecho do meio cortado' : ' trechos do meio cortados') : '') +
+    (plan.speed !== 1 ? ' · vídeo a ' + String(plan.speed.toFixed(2)).replace('.', ',') + '×' : '');
   const w = $('planWarnings');
   w.innerHTML = '';
   for (const msg of plan.warnings) {
@@ -498,12 +747,13 @@ async function exportVideo() {
   ensureGraph();
   if (!graph.streamDest) { stepStatus('exportStatus', 'Este navegador não mistura o som para exportar.', true); return; }
   const plan = currentPlan();
-  const t = plan.trim;
+  const firstStart = plan.segments.length ? plan.segments[0].start : plan.trim.start;
   state.exporting = true;
   $('btnExport').disabled = true;
   stepStatus('exportStatus', 'Preparando a exportação…');
   video.pause(); stopPreviewAudio();
-  video.currentTime = t.start;
+  video.playbackRate = state.speed;
+  video.currentTime = firstStart;
   await new Promise(r => {
     const done = () => { video.removeEventListener('seeked', done); r(); };
     video.addEventListener('seeked', done);
@@ -541,8 +791,9 @@ async function exportVideo() {
 }
 function updateExportProgress() {
   const plan = currentPlan();
-  const t = plan.trim;
-  const done = Math.min(1, Math.max(0, (video.currentTime - t.start) / Math.max(0.1, plan.outDuration)));
+  const out = videoToOutput(video.currentTime, plan.trim, plan.cuts, plan.speed);
+  if (out === null) return; // dentro de um trecho cortado, o salto já vem
+  const done = Math.min(1, Math.max(0, out / Math.max(0.1, plan.outDuration)));
   $('exportProgress').value = done;
 }
 function finishExport() {
