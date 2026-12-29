@@ -49,9 +49,10 @@ function mount(host, adapter) {
  <canvas id="${id('Canvas')}" aria-label="Notas da voz: arraste para afinar"></canvas>
  <div class="row"><label style="flex-direction:row;align-items:center">Janela <select id="${id('Zoom')}"><option value="4">4 s</option><option value="8">8 s</option><option value="16" selected>16 s</option><option value="0">Tudo</option></select></label><input id="${id('Scroll')}" type="range" min="0" max="1000" value="0" aria-label="Deslocar janela" style="flex:1;accent-color:#e2bc76"></div>
  <div class="row" id="${id('NoteBar')}" hidden><span id="${id('NoteInfo')}" style="font-size:12px">Toque numa nota.</span><button type="button" class="alt" id="${id('Up')}">▲ +1</button><button type="button" class="alt" id="${id('Down')}">▼ −1</button><button type="button" class="alt" id="${id('Off')}">⊘ Não corrigir</button><button type="button" class="alt" id="${id('Auto')}">↺ Automática</button></div>
- <div class="legend">Azul: voz original. Blocos dourados: notas (arraste). Linha dourada: como vai ficar. Faixas claras: notas da escala.</div>
+ <div class="legend" id="${id('Legend')}">Azul: voz original. Blocos dourados: notas (arraste). Linha dourada: como vai ficar. Faixas claras: notas da escala.</div>
  <div class="status" id="${id('Status')}" role="status" aria-live="polite">Selecione a pista de voz (uma voz por vez) e toque em 🔍 Analisar voz.</div>${adapter.deck && !adapter.deck.host ? `<div id="${id('Deck')}"></div>` : ''}</div>`;
   const $ = s => document.getElementById(id(s)), cv = $('Canvas');
+  if (adapter.originalOnTop) cv.style.height = '324px'; // faixa de cima: a curva original, para comparar
   let deck = null;
   const st = { srcId: null, original: null, track: null, an: null, key: null, edits: {}, plan: null, result: null, listening: 'B', sel: -1, drag: null,
     preview: null, previewSig: '', previewR: null, previewJob: null, resultR: null, appliedSig: null, playhead: null, deckNote: '' };
@@ -63,8 +64,15 @@ function mount(host, adapter) {
   }
   labels();
   const keyNow = () => $('Key').value === 'auto' ? (st.key ? st.key.key : 0) : Number($('Key').value);
-  const options = () => ({ key: keyNow(), scale: $('Scale').value, amount: Number($('Amt').value), vibrato: Number($('Vib').value), transitionMs: Number($('Trans').value), formant: Number($('Form').value), humanize: Number($('Hum').value), drift: Number($('Drift').value), edits: st.edits });
-  function replan() { if (!st.track) return; st.plan = Cc.pitchPlan(st.track, st.an, options()); draw(); noteInfo(); afterChange(); }
+  const options = () => ({ key: keyNow(), scale: $('Scale').value, amount: Number($('Amt').value), vibrato: Number($('Vib').value), transitionMs: Number($('Trans').value), formant: Number($('Form').value), humanize: Number($('Hum').value), drift: Number($('Drift').value), edits: st.edits, chords: (adapter.getChords && adapter.getChords()) || undefined });
+  function legend() {
+    const el = $('Legend'); if (!el) return;
+    let t = 'Azul: voz original. Blocos dourados: notas (arraste). Linha dourada: como vai ficar. Faixas claras: notas da escala.';
+    if (adapter.originalOnTop) t += ' Faixa de cima: a curva ORIGINAL, para comparar com a edição de baixo.';
+    if (st.plan && st.plan.notes.some(n => n.harm)) t += ' Blocos verdes: alvo escolhido pela harmonia (o acorde daquele momento). Blocos rosas: notas puxadas à mão.';
+    el.textContent = t;
+  }
+  function replan() { if (!st.track) return; st.plan = Cc.pitchPlan(st.track, st.an, options()); draw(); noteInfo(); legend(); afterChange(); }
   // ------- prévia afinada em segundo plano + estado "aplicada" (barra Aplicar/Ouvir) -------
   const planSig = () => st.track && st.original ? JSON.stringify([st.srcId, options()]) : '';
   const isDirty = () => !!st.plan && planSig() !== st.appliedSig;
@@ -105,7 +113,8 @@ function mount(host, adapter) {
     replan();
     $('Apply').disabled = false; $('Reset').disabled = false;
     const src = r.track.source === 'mpm' ? 'MPM (reserva)' : r.track.source === 'swiftf0+mpm' ? 'SwiftF0 + MPM nos graves' : 'SwiftF0';
-    say(`${st.an.notes.length} notas encontradas (${src}). Tom provável: ${Cc.NOTE[r.key.key]} ${Cc.SCALE_NAMES[r.key.scale]}. ${deck ? 'Arraste as notas, ouça no ▶ abaixo e toque em ✓ Aplicar afinação na música.' : 'Arraste as notas ou toque ✨ Aplicar afinação.'}${r.swiftError ? ' (SwiftF0 indisponível: usei MPM.)' : ''}`, 'ok');
+    const nh = st.plan ? st.plan.notes.filter(n => n.harm).length : 0;
+    say(`${st.an.notes.length} notas encontradas (${src}). Tom provável: ${Cc.NOTE[r.key.key]} ${Cc.SCALE_NAMES[r.key.scale]}.${nh ? ` ${nh} nota(s) com o alvo escolhido pela harmonia (acorde de cada momento, blocos verdes).` : ''} ${deck ? 'Arraste as notas, ouça no ▶ abaixo e toque em ✓ Aplicar afinação na música.' : 'Arraste as notas ou toque ✨ Aplicar afinação.'}${r.swiftError ? ' (SwiftF0 indisponível: usei MPM.)' : ''}`, 'ok');
   }
   async function apply() {
     if (!st.track) throw Error('Analise a voz primeiro.');
@@ -135,12 +144,13 @@ function mount(host, adapter) {
     return [Math.floor(lo) - 3, Math.ceil(hi) + 3];
   }
   function draw() {
-    const r = cv.getBoundingClientRect(), W = Math.max(280, Math.floor(r.width || 700)), H = 260, dpr = Math.min(2, root.devicePixelRatio || 1);
+    const OB = adapter.originalOnTop ? 64 : 0; // faixa de cima com a curva original (comparação)
+    const r = cv.getBoundingClientRect(), W = Math.max(280, Math.floor(r.width || 700)), H = 260 + OB, dpr = Math.min(2, root.devicePixelRatio || 1);
     if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#0f141d'; g.fillRect(0, 0, W, H);
-    if (!st.plan) { g.fillStyle = '#b8c3d5'; g.font = '14px system-ui'; g.fillText('Selecione a pista de voz e toque em 🔍 Analisar voz', 16, 40); return; }
+    if (!st.plan) { g.fillStyle = '#b8c3d5'; g.font = '14px system-ui'; g.fillText('Selecione a pista de voz e toque em 🔍 Analisar voz', 16, 40 + OB); return; }
     const v = view(), [lo, hi] = range(), padL = 34, X = t => padL + (t - v.start) / v.w * (W - padL), T = x => v.start + (x - padL) / (W - padL) * v.w;
-    const Y = m => H - 8 - (m - lo) / (hi - lo) * (H - 16), rowH = (H - 16) / (hi - lo);
+    const Y = m => H - 8 - (m - lo) / (hi - lo) * (H - 16 - OB), rowH = (H - 16 - OB) / (hi - lo);
     st.view = { X, T, Y, rowH, padL };
     const key = keyNow(), sc = Cc.SCALES[$('Scale').value];
     for (let m = lo; m <= hi; m++) {
@@ -149,12 +159,21 @@ function mount(host, adapter) {
       if (inS) { g.fillStyle = '#8a7650'; g.font = '10px system-ui'; g.fillText(Cc.noteName(m), 2, Y(m) + 3); }
     }
     const hop = st.track.hopSec, f0 = st.track.f0, i0 = Math.max(0, Math.floor(v.start / hop)), i1 = Math.min(f0.length, Math.ceil((v.start + v.w) / hop));
+    // faixa de cima: a curva ORIGINAL, na mesma régua de tempo, para comparar com a edição
+    if (OB) {
+      g.fillStyle = '#0b101c'; g.fillRect(0, 0, W, OB - 2);
+      g.fillStyle = '#7f8ea6'; g.font = '10px system-ui'; g.fillText('ORIGINAL', 6, 14);
+      const Yt = m => 8 + (hi - m) / (hi - lo) * (OB - 18);
+      if (st.an) { g.fillStyle = 'rgba(111,155,224,.30)'; st.an.notes.forEach(nt => { if (nt.t1 < v.start || nt.t0 > v.start + v.w) return; g.fillRect(X(nt.t0), Yt(nt.center) - 2, Math.max(3, X(nt.t1) - X(nt.t0)), 4); }); }
+      g.fillStyle = '#6f9be0'; for (let i = i0; i < i1; i++) if (f0[i] > 0) g.fillRect(X(i * hop), Yt(Cc.midiOf(f0[i])) - 1, 1.6, 2);
+      g.strokeStyle = '#384456'; g.beginPath(); g.moveTo(0, OB - 1.5); g.lineTo(W, OB - 1.5); g.stroke();
+    }
     // notas
     st.plan.notes.forEach((n, k) => {
       if (n.t1 < v.start || n.t0 > v.start + v.w) return;
       const x0 = X(n.t0), x1 = X(n.t1);
       g.fillStyle = 'rgba(160,170,190,.18)'; g.fillRect(x0, Y(n.center) - 2, x1 - x0, 4);
-      g.fillStyle = n.off ? 'rgba(140,140,140,.35)' : k === st.sel ? 'rgba(97,220,196,.55)' : n.manual ? 'rgba(255,143,200,.45)' : 'rgba(229,189,114,.38)';
+      g.fillStyle = n.off ? 'rgba(140,140,140,.35)' : k === st.sel ? 'rgba(97,220,196,.55)' : n.manual ? 'rgba(255,143,200,.45)' : n.harm ? 'rgba(96,205,160,.50)' : 'rgba(229,189,114,.38)';
       const y = Y(n.off ? n.center : n.target);
       g.fillRect(x0, y - rowH * 0.42, Math.max(3, x1 - x0), rowH * 0.84);
       if (x1 - x0 > 26) { g.fillStyle = '#f4e3c0'; g.font = '10px system-ui'; g.fillText(Cc.noteName(n.off ? n.center : n.target), x0 + 3, y + 3); }
@@ -171,7 +190,7 @@ function mount(host, adapter) {
     const bar = $('NoteBar'); if (!st.plan || st.sel < 0 || !st.plan.notes[st.sel]) { bar.hidden = true; return; }
     const n = st.plan.notes[st.sel]; bar.hidden = false;
     const cents = Math.round((n.center - Math.round(n.center)) * 100);
-    $('NoteInfo').textContent = `Nota ${st.sel + 1}: cantada ${Cc.noteName(n.center)} (${cents >= 0 ? '+' : ''}${cents} cents) → ${n.off ? 'sem correção' : Cc.noteName(n.target) + (Math.abs(n.target - Math.round(n.target)) > 0.01 ? ` ${Math.round((n.target - Math.round(n.target)) * 100)}c` : '')}${n.manual ? ' (à mão)' : ''}`;
+    $('NoteInfo').textContent = `Nota ${st.sel + 1}: cantada ${Cc.noteName(n.center)} (${cents >= 0 ? '+' : ''}${cents} cents) → ${n.off ? 'sem correção' : Cc.noteName(n.target) + (Math.abs(n.target - Math.round(n.target)) > 0.01 ? ` ${Math.round((n.target - Math.round(n.target)) * 100)}c` : '')}${n.manual ? ' (à mão)' : n.harm ? ' (pela harmonia' + (n.chord ? ': acorde ' + n.chord : '') + ')' : ''}`;
     $('Off').textContent = n.off ? '✓ Corrigir esta nota' : '⊘ Não corrigir';
   }
   function setTarget(k, target) { const n = st.plan.notes[k]; st.edits[n.id] = { ...(st.edits[n.id] || {}), target, off: false }; replan(); }
@@ -221,7 +240,7 @@ function mount(host, adapter) {
   }));
   deckState();
   draw();
-  const api = { state: st, analyze: guard(analyze), apply: guard(apply), ab: guard(ab), undo: guard(undo), redraw: draw, deck, preview: () => ensurePreview(), dirty: isDirty }; host.__apsTune = api; return api;
+  const api = { state: st, analyze: guard(analyze), apply: guard(apply), ab: guard(ab), undo: guard(undo), redraw: draw, replan: () => { replan(); }, deck, preview: () => ensurePreview(), dirty: isDirty }; host.__apsTune = api; return api;
 }
 root.APSElasticTuneUI = { mount };
 })(typeof window !== 'undefined' ? window : globalThis);

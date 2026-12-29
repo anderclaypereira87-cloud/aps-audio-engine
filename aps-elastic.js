@@ -10,7 +10,7 @@ function getWorker() {
   if (workerBroken || typeof Worker === 'undefined') return null;
   if (worker) return worker;
   try {
-    worker = new Worker(base + 'aps-elastic-worker.js?v=2');
+    worker = new Worker(base + 'aps-elastic-worker.js?v=3');
     worker.onmessage = ev => {
       const m = ev.data, p = pending.get(m.id); if (!p) return;
       if ('progress' in m) { p.onProgress && p.onProgress(m.progress, m.message); return; }
@@ -25,7 +25,7 @@ let inlineP = null;
 function inlineEngine() {
   if (!inlineP) inlineP = (async () => {
     const load = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = base + src; s.onload = res; s.onerror = () => rej(Error('Falha ao carregar ' + src)); document.head.appendChild(s); });
-    if (!root.APSElasticCore) await load('aps-elastic-core.js?v=2');
+    if (!root.APSElasticCore) await load('aps-elastic-core.js?v=3');
     if (!root.APSElasticEngine) await load('aps-elastic-engine.js?v=2');
     return root.APSElasticEngine;
   })();

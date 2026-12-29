@@ -11,7 +11,7 @@
 <button class="btn" id="dl" disabled>⬇ Baixar WAV afinado</button><button class="btn alt" id="tSendDaw" disabled style="margin-top:8px">📤 Enviar para a DAW</button>
 <p class="msg">Dica: a barra verde <b>✓ Aplicar afinação</b> e o <b>▶ Ouvir afinação</b> ficam logo abaixo do editor, sempre à mão no celular.</p></section>
 <section class="card"><small>Como funciona: o APS lê as notas com SwiftF0 (rede neural pequena, MIT) e usa MPM nos graves; a correção é feita por TD-PSOLA com marcas de ciclo refinadas, no próprio aparelho, sem enviar sua voz. Limites honestos: com voz misturada com instrumentos, reverb forte ou duas vozes juntas a leitura erra; mudanças muito grandes (mais de 5 semitons) soam menos naturais. Músicas longas demoram mais em celular simples.</small></section>
-<script src="./aps-elastic-core.js?v=2"></script><script src="./aps-elastic.js?v=2"></script><script src="./aps-apply-play.js?v=1"></script><script src="./aps-elastic-tune-ui.js?v=2"></script>
+<script src="./aps-elastic-core.js?v=3"></script><script src="./aps-elastic.js?v=3"></script><script src="./aps-apply-play.js?v=1"></script><script src="./aps-elastic-tune-ui.js?v=3"></script>
 <script>
 (function(){'use strict';
 const $=i=>document.getElementById(i);let ctx=null,original=null,current=null,result=null,node=null,fid=0,fileName='voz';

@@ -538,6 +538,20 @@ function snap(m, key, scale) {
   return best;
 }
 C.snap = snap;
+// Nota da harmonia: a nota MIDI mais próxima de m cuja classe (0–11) pertence ao
+// acorde do momento (pcs = classes absolutas do acorde, ex.: Dó maior = [0,4,7]).
+// Empate de distância fica com a nota mais grave (determinístico, testável).
+function chordTarget(m, pcs) {
+  const set = new Set((pcs || []).map(p => ((Math.round(p) % 12) + 12) % 12));
+  if (!set.size) return Math.round(m);
+  let best = Math.round(m), bd = 1e9;
+  for (let cand = Math.floor(m) - 12; cand <= Math.ceil(m) + 12; cand++) {
+    if (!set.has(((cand % 12) + 12) % 12)) continue;
+    const d = Math.abs(cand - m); if (d < bd) { bd = d; best = cand; }
+  }
+  return best;
+}
+C.chordTarget = chordTarget;
 function median(a) { const s = Array.from(a).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; }
 
 function analyzeNotes(track) {
@@ -584,13 +598,23 @@ function guessKey(track, an) {
 C.guessKey = guessKey;
 
 // opt: key, scale, amount(0-100), vibrato(0-150), drift(0-100), transitionMs, humanize(0-100), edits{id:{target, off}}
+// opt.chords (opcional): linha do tempo da harmonia [{t0, t1, pcs:[classes 0–11], name}] —
+// quando um trecho cobre o meio da nota, o alvo automático é a nota DO ACORDE daquele
+// momento (não só a nota mais próxima da escala). Edição manual continua mandando.
 function pitchPlan(track, an, opt = {}) {
   const n = track.f0.length, hop = track.hopSec, key = opt.key ?? 0, scale = opt.scale || 'maior';
   const amount = clamp((opt.amount ?? 100) / 100, 0, 1), vibK = clamp((opt.vibrato ?? 100) / 100, 0, 1.5), drift = clamp((opt.drift ?? 0) / 100, 0, 1);
   const hum = clamp((opt.humanize ?? 0) / 100, 0, 1), edits = opt.edits || {}, trans = Math.max(0, opt.transitionMs ?? 60) / 1000;
+  const chords = (Array.isArray(opt.chords) ? opt.chords.filter(s => s && Array.isArray(s.pcs) && s.pcs.length && Number.isFinite(s.t0) && Number.isFinite(s.t1)) : []).slice().sort((a, b) => a.t0 - b.t0);
+  const segAt = t => { for (const s of chords) if (t >= s.t0 && t < s.t1) return s; return null; };
   const stat = new Float32Array(n), dyn = new Float32Array(n), owner = new Int32Array(n).fill(-1);
   const info = an.notes.map((nt, idx) => {
-    const e = edits[nt.id] || {}, auto = snap(nt.center, key, scale), manual = Number.isFinite(e.target);
+    const e = edits[nt.id] || {}, manual = Number.isFinite(e.target);
+    let auto = snap(nt.center, key, scale), harm = false, chord = null;
+    if (!manual && chords.length) {
+      const seg = segAt((nt.t0 + nt.t1) / 2);
+      if (seg) { auto = chordTarget(nt.center, seg.pcs); harm = true; chord = seg.name || null; }
+    }
     const target = manual ? e.target : auto, dur = (nt.end - nt.start + 1) * hop;
     let I = manual ? 1 : amount;
     if (!manual && hum > 0) {
@@ -604,7 +628,7 @@ function pitchPlan(track, an, opt = {}) {
       stat[i] = I * (target - nt.center);
       dyn[i] = I * (-d * drift + v * (vibK - 1));
     }
-    return { ...nt, target, auto, manual, off: !!e.off, intensity: I };
+    return { ...nt, target, auto, manual, harm, chord, off: !!e.off, intensity: I };
   });
   // transição em curva (cosseno) entre patamares de notas vizinhas
   const shift = new Float32Array(n);
@@ -843,7 +867,7 @@ C.snapTime = function (t, opt = {}) {
   return best;
 };
 
-C.version = 'aps-elastic-core 1.1.0';
+C.version = 'aps-elastic-core 1.2.0';
 root.APSElasticCore = C;
 if (typeof module === 'object' && module.exports) module.exports = C;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
