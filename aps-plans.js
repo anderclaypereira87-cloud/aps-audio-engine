@@ -44,7 +44,16 @@ window.APS_PLANS = {
     'reconhecimento': 'pro',
     'master.nota': 'pro',
     'gravacao.punch': 'pro',
-    'compartilhar': 'pro'
+    'compartilhar': 'pro',
+
+    // Maestro na cota (29/12/2026): o deny() destas chaves é a SAÍDA de
+    // upgrade quando a cota 'musicas' acaba — Grátis (degustação de 2
+    // usada) cai em 'maestro.gerar' → checkout do Pro; Pro sem cota cai
+    // em 'maestro.gerar.extra' → checkout do Estúdio. A conferência e o
+    // débito em si vivem em aps-maestro-quota.js (a cota manda, não a
+    // trava de recurso: quem tem crédito de música gera, mesmo no free).
+    'maestro.gerar': 'pro',
+    'maestro.gerar.extra': 'estudio'
   }
 };
 

@@ -8,8 +8,11 @@
 // APSPlan.deny → checkout do plano maior; Estúdio esgotado → pacote avulso
 // sep_nuvem_10), ganchos em separador.js, saldo visível em
 // separador/planos/conta e o produto avulso no catálogo do checkout.
-// O Maestro fica FORA: a cota 'musicas' não ganha consumidor de débito
-// (decisão do dono — Maestro sem cobrança, no teto global do Lyria).
+// O Maestro tem o módulo PRÓPRIO dele (aps-maestro-quota.js): a decisão
+// de "Maestro sem cobrança" foi REVOGADA pelo dono em 28/12/2026 e a cota
+// 'musicas' ganhou o consumidor dela na frente do Maestro (suíte
+// maestro-cobranca.test.cjs). Aqui o Maestro só entra no pino de fronteira
+// entre os dois módulos.
 // Rodar com: node tests/cotas-creditos.test.cjs
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -316,7 +319,15 @@ test('pinos: telas carregam aps-quota.js e mostram o saldo; separador confere e 
   assert.ok(sw.includes('aps-shell-4.0.31') && sw.includes("'aps-quota.js'"), 'SW novo serve o módulo de cotas');
 });
 
-test('pino: o Maestro segue sem débito — nada de APSQuota/consume no Lyria', () => {
+test('pino: fronteira dos módulos — o Lyria não chama /consume direto; o débito de músicas vive no módulo do Maestro', () => {
+  // Decisão antiga ("Maestro sem cobrança") revogada em 28/12/2026. O que
+  // continua valendo: aps-lyria.js/musica-ia.html/Worker do Lyria NÃO
+  // chamam o /consume nem o APSQuota das separações — quem confere e
+  // debita a cota 'musicas' é o aps-maestro-quota.js, chamado pelo Lyria
+  // só pelo portão (ensureStart/chargeGeneration).
   for (const f of ['aps-lyria.js', 'musica-ia.html', 'workers/aps-lyria/index.js', 'workers/aps-lyria/lib.js'])
-    assert.ok(!read(f).includes('APSQuota') && !read(f).includes('/consume'), f + ' não pode tocar na economia de créditos');
+    assert.ok(!read(f).includes('/consume'), f + ' não chama o /consume direto');
+  assert.ok(!read('aps-lyria.js').includes('APSQuota.'), 'o Lyria não usa o módulo das separações');
+  assert.ok(read('aps-lyria.js').includes('APSMaestroQuota'), 'o Lyria passa pelo portão do Maestro');
+  assert.ok(read('aps-maestro-quota.js').includes("'/consume'"), 'o débito de músicas vive no módulo do Maestro');
 });

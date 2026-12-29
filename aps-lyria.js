@@ -112,34 +112,16 @@ function clearReference(keepStatus) {
   $('refPreview').removeAttribute('src');
   $('refResult').hidden = true;
   $('refDesc').replaceChildren();
-  $('refLetraBox').hidden = true;
-  $('refLetra').textContent = '';
   $('analisarRef').disabled = true;
   revokeRefPreview();
   if (!keepStatus) setStatus('A referência foi removida. Você pode criar uma música só com o texto, ou enviar outro áudio.');
 }
 
-// [refdesc:inicio]
-// Linhas da descrição da referência e o rótulo da voz: funções puras, para a
-// tela e os testes montarem exatamente a mesma visão que a pessoa vê.
-const VOZ_ROTULOS = {
-  masculina: 'Masculina',
-  feminina: 'Feminina',
-  dueto: 'Dueto (homem e mulher)',
-  coro: 'Coro / várias vozes',
-  'sem-voz': 'Sem voz cantada (instrumental)'
-};
-
-function vozRotulo(voz) {
-  return VOZ_ROTULOS[voz] || '';
-}
-
-function descRows(desc) {
-  return [
+function showDescription(desc) {
+  const rows = [
     ['Gênero', desc.genero],
     ['Andamento', desc.bpm ? desc.bpm + ' BPM' : ''],
     ['Tom ou clima', [desc.tom, desc.clima].filter(Boolean).join(' · ')],
-    ['Voz', vozRotulo(desc.voz)],
     ['Instrumentos', Array.isArray(desc.instrumentos) ? desc.instrumentos.join(', ') : ''],
     ['Estrutura', desc.estrutura],
     ['Harmonia', desc.acordes],
@@ -147,13 +129,9 @@ function descRows(desc) {
     ['Mixagem', desc.caracterMix],
     ['Resumo', desc.resumo]
   ];
-}
-// [refdesc:fim]
-
-function showDescription(desc) {
   const dl = $('refDesc');
   dl.replaceChildren();
-  for (const [label, value] of descRows(desc)) {
+  for (const [label, value] of rows) {
     if (!value) continue;
     const dt = document.createElement('dt');
     dt.textContent = label;
@@ -161,11 +139,6 @@ function showDescription(desc) {
     dd.textContent = value;
     dl.append(dt, dd);
   }
-  // A letra é a do trecho que a IA ouviu para analisar (o rótulo na página
-  // diz isso); sem letra audível, o bloco fica escondido.
-  const letra = String(desc.letra || '').trim();
-  $('refLetra').textContent = letra;
-  $('refLetraBox').hidden = !letra;
   $('refResult').hidden = false;
 }
 
@@ -271,8 +244,6 @@ function loadRefFile(file) {
   refDesc = null;
   $('refResult').hidden = true;
   $('refDesc').replaceChildren();
-  $('refLetraBox').hidden = true;
-  $('refLetra').textContent = '';
   if (!file) {
     clearReference(true);
     setStatus('O limite do estúdio é de 20 músicas por dia. A referência, no plano premium, analisa no máximo 15 gravações por dia.');
@@ -470,6 +441,23 @@ async function gerar() {
     setStatus('Para usar uma gravação de referência, confirme que ela é sua ou que você tem o direito de usá-la.', true);
     return;
   }
+  // [maestro-cota:inicio]
+  // Cobrança do Maestro (decisão do dono de 28/12/2026, revogando a de
+  // "Maestro sem cobrança"): gerar usa a cota 'musicas' do plano —
+  // conferir ANTES de gerar (sem login ou sem cota, o módulo já mostra o
+  // bloqueio com a saída de upgrade) e debitar DEPOIS do sucesso, em
+  // chargeMaestroQuota(). A análise de referência (analisar) NÃO passa
+  // por aqui: ela não consome cota. Os tetos globais do servidor
+  // (20 gerações/dia, 15 análises/dia) seguem valendo por cima.
+  const quotaMod = window.APSMaestroQuota;
+  if (quotaMod && quotaMod.ensureStart) {
+    const gate = await quotaMod.ensureStart();
+    if (!gate.ok) {
+      setStatus(gate.message || 'Não foi possível verificar suas músicas do plano agora.', true);
+      return;
+    }
+  }
+  // [maestro-cota:fim]
   setBusy(true);
   const wait = fields.modo === 'completa'
     ? 'Criando a música completa… isso pode levar cerca de um minuto.'
@@ -517,7 +505,11 @@ async function gerar() {
     }
     const nameSource = fields.prompt || refDesc?.genero || (refFile && refFile.name.replace(/\.[^.]+$/, '')) || 'musica-ia';
     await applyGenerated(data, nameSource.slice(0, 40));
-    registerInLibrary(data, fields, nameSource.slice(0, 40));
+    // Sucesso: a música foi entregue no player. O registro na biblioteca
+    // é disparado e, quando ele assenta, debita 1 da cota 'musicas' —
+    // falha na geração nunca chega aqui, então nunca debita.
+    const registered = registerInLibrary(data, fields, nameSource.slice(0, 40));
+    void Promise.resolve(registered).then(() => chargeMaestroQuota(), () => chargeMaestroQuota());
   } catch (e) {
     setStatus(e.message || 'Não foi possível gerar a música.', true);
   } finally {
@@ -538,6 +530,16 @@ function durationOfCurrent() {
     const timer = setTimeout(done, 2500);
     player?.addEventListener('loadedmetadata', () => { clearTimeout(timer); done(); }, { once: true });
   });
+}
+
+// Débito da cota 'musicas' após a geração bem-sucedida (ver o portão em
+// gerar()). Nunca lança e nunca atrapalha a música já entregue; reabrir
+// ou baixar da biblioteca NÃO passa por aqui — não há débito em dobro.
+async function chargeMaestroQuota() {
+  try {
+    const q = window.APSMaestroQuota;
+    if (q && q.chargeGeneration) await q.chargeGeneration();
+  } catch { /* o débito é acréscimo; a música já é do usuário */ }
 }
 
 // Biblioteca "Minhas músicas": registra a geração para o usuário logado.
@@ -734,6 +736,7 @@ function init() {
     $('fidelidade').addEventListener('input', updateFidelidadeHint);
     updateFidelidadeHint();
   }
+  if (window.APSMaestroQuota && window.APSMaestroQuota.renderBalance) window.APSMaestroQuota.renderBalance();
 }
 
 init();

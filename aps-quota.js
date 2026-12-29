@@ -20,10 +20,10 @@
    - A conta do dono (plano 'dono'/flag owner no servidor, ou o e-mail do
      dono na sessão — a mesma regra do APSCheckout.guard) NUNCA é conferida
      nem debitada: é vitalícia.
-   - O Maestro NÃO entra aqui: a cota de 'musicas' não tem consumidor de
-     débito por decisão do dono (o Maestro segue sem cobrança, no teto
-     global diário do Worker do Lyria). O saldo de 'musicas' só é exibido
-     como informação onde a tela mostra os créditos da conta.
+   - O Maestro tem o módulo PRÓPRIO dele (aps-maestro-quota.js): em
+     28/12/2026 o dono revogou a decisão de "Maestro sem cobrança" e a
+     cota de 'musicas' ganhou o consumidor dela lá. Este módulo segue
+     cuidando só das separações.
 
    Sem APSPay (ou sem sessão), o estado é 'anon'/'unavailable' — nunca se
    presume crédito que o servidor não confirmou. */

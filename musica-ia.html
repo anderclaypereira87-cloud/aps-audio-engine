@@ -37,7 +37,6 @@ nav a{color:#e7c07b}
 .ref-result{background:#171c28;border:1px solid #455269;border-radius:14px;padding:12px;margin-top:12px}
 .ref-result h2{font-size:15px;color:#f0d49a;margin:0 0 8px}
 .ref-result dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px;color:#d5dce8}
-.ref-result h3{font-size:14px;color:#f0d49a;margin:14px 0 6px}
 .ref-result dt{color:#e7c07b;font-weight:700}
 #analisarRef{margin-top:10px}
 .fid-wrap{margin:12px 0 8px}
@@ -97,11 +96,6 @@ nav a{color:#e7c07b}
   <div id="refResult" class="ref-result" hidden>
     <h2>O que a IA ouviu</h2>
     <dl id="refDesc"></dl>
-    <div id="refLetraBox" hidden>
-      <h3>Letra do trecho analisado</h3>
-      <div class="lyrics" id="refLetra"></div>
-      <p class="ref-info">É a transcrição só do trecho que a IA ouviu para analisar a gravação — não é a letra da música inteira.</p>
-    </div>
     <p class="ref-warn">Esse texto só serve para criar uma música nova. A gravação original permanece como está.</p>
     <button id="limparRef" type="button" class="secondary">Remover a referência</button>
   </div>
@@ -120,6 +114,7 @@ nav a{color:#e7c07b}
 <label class="field">Letra (opcional)
 <textarea id="letra" maxlength="4000" placeholder="Se quiser voz e letra, escreva aqui. Deixe em branco para instrumental."></textarea></label>
 <button id="gerar" type="button">♫ Criar música</button>
+<p id="apsMaestroQuotaLine" class="cost" role="status" aria-live="polite"></p>
 <p id="status" role="status" aria-live="polite">O limite do estúdio é de 20 músicas por dia. A referência, no plano premium, analisa no máximo 15 gravações por dia.</p>
 <audio id="player" controls hidden></audio>
 <div class="actions">
@@ -142,8 +137,10 @@ nav a{color:#e7c07b}
 </section>
 </main>
 <script src="./auth-config.js"></script>
+<script src="./aps-plans.js"></script>
 <script src="./aps-pay.js"></script>
 <script src="./aps-auth.js"></script>
 <script src="./aps-maestro-library.js?v=1"></script>
-<script type="module" src="./aps-lyria.js?v=459"></script>
+<script src="./aps-maestro-quota.js"></script>
+<script type="module" src="./aps-lyria.js?v=460"></script>
 </body></html>
