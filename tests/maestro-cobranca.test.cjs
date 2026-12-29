@@ -262,5 +262,5 @@ test('pinos: chaves de upgrade no mapa de planos e tetos globais intactos no Wor
   assert.ok(lib.includes('DAILY_GLOBAL = 20'), 'teto global de 20 gerações/dia intacto');
   assert.ok(lib.includes('REF_DAILY = 15'), 'teto de 15 análises/dia intacto');
   const sw = read('sw.js');
-  assert.ok(sw.includes('aps-shell-4.0.34') && sw.includes("'aps-maestro-quota.js'") && sw.includes("'aps-quota.js'"), 'SW novo serve os dois módulos de cota');
+  assert.ok(sw.includes('aps-shell-4.0.35') && sw.includes("'aps-maestro-quota.js'") && sw.includes("'aps-quota.js'"), 'SW novo serve os dois módulos de cota');
 });

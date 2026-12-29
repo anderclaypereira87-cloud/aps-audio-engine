@@ -207,7 +207,7 @@ test('diálogo: para o dono, abre só o aviso de conta vitalícia (sem formulár
   assert.ok(!env.created.some(e => e.dataset && e.dataset.k === 'cpf'), 'dono nunca vê formulário de cobrança');
 });
 
-test('sw.js: cache novo (4.0.34) e arquivos do checkout continuam no shell', () => {
-  assert.ok(swJs.includes("aps-shell-4.0.34"), 'a versão do cache precisa subir para o celular pegar a correção');
+test('sw.js: cache novo (4.0.35) e arquivos do checkout continuam no shell', () => {
+  assert.ok(swJs.includes("aps-shell-4.0.35"), 'a versão do cache precisa subir para o celular pegar a correção');
   assert.ok(swJs.includes("'aps-pay.js'") && swJs.includes("'planos.html'"));
 });

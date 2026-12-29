@@ -173,9 +173,9 @@ test('formatTime e formatSeconds em pt-BR', () => {
   assert.equal(formatSeconds(75), '1:15');
 });
 
-test('página do editor e registros: arquivos novos entram no SW 4.0.34', () => {
+test('página do editor e registros: arquivos novos entram no SW 4.0.35', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(sw.includes("const CACHE='aps-shell-4.0.34'"), 'cache novo');
+  assert.ok(sw.includes("const CACHE='aps-shell-4.0.35'"), 'cache novo');
   for (const f of ['editor-video.html', 'aps-video-editor.js', 'aps-video-editor-core.js']) {
     assert.ok(sw.includes("'" + f + "'"), 'SW serve ' + f);
   }

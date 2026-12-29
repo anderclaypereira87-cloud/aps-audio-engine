@@ -95,9 +95,9 @@ test('DAW sem loops: painel e script da biblioteca saíram; o separador entrou n
   assert.ok(read('aps-loops.js').includes("root.APSPlan.deny('loops.biblioteca')"), 'a trava dos loops segue no arquivo, intocada');
 });
 
-test('SW registra os arquivos novos do separador na DAW e o cache é o 4.0.34', () => {
+test('SW registra os arquivos novos do separador na DAW e o cache é o 4.0.35', () => {
   const sw = read('sw.js');
-  assert.match(sw, /aps-shell-4\.0\.34/);
+  assert.match(sw, /aps-shell-4\.0\.35/);
   for (const f of ["'aps-daw-separator.js'", "'aps-drum-kit-map.js'", "'aps-drum-timbre.js'"]) {
     assert.ok(sw.includes(f), 'SW precarrega ' + f);
   }
