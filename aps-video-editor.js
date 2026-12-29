@@ -16,6 +16,8 @@ import {
   MIN_CUT_SECONDS, MIN_KEPT_SECONDS,
   shouldTryExtraction, audioReadViaText, audioReadFailureMessage,
 } from './aps-video-editor-core.js';
+import { createFundo } from './aps-video-fundo.js';
+import { normalizeBgState, describeBgType } from './aps-video-fundo-core.js';
 
 const $ = id => document.getElementById(id);
 const MAX_VIDEO_SECONDS = 600;
@@ -30,6 +32,7 @@ const state = {
   trimEnabled: false, trim: { start: 0, end: 0 },
   cuts: [], cutMarkStart: null, speed: 1,
   mode: 'substituir', volNovo: 1, volOriginal: 0,
+  bgState: normalizeBgState(null),
   exporting: false, resultUrl: null,
 };
 
@@ -123,6 +126,7 @@ function setVideo(file) {
   state.videoUrl = URL.createObjectURL(file);
   state.synced = false; state.offset = 0; state.rate = 1;
   state.cuts = []; state.cutMarkStart = null; state.speed = 1;
+  fundo.resetMask();
   video.playbackRate = 1;
   renderCuts(); renderSpeed();
   video.src = state.videoUrl;
@@ -148,6 +152,8 @@ video.addEventListener('loadedmetadata', () => {
   $('videoMeta').textContent = 'Duração ' + formatTime(state.videoDuration) +
     (state.videoWidth ? ' · ' + state.videoWidth + '×' + state.videoHeight : '');
   $('stepPreview').hidden = false;
+  $('stepFundo').hidden = false;
+  if (state.bgState.enabled) { sizeFundoCanvas(); drawFundoPreview(); }
   updatePlan();
 });
 $('videoFile').addEventListener('change', e => {
@@ -691,6 +697,134 @@ $('volOriginal').addEventListener('input', e => {
 });
 renderVolumes();
 
+/* ---------------- Fundo do vídeo (remoção de fundo) ----------------
+ * A composição é a de aps-video-fundo.js (drawComposite) e vale IGUAL
+ * para a prévia do quadro do passo Fundo e para a exportação — um
+ * caminho só. O motor de segmentação (MediaPipe) só baixa quando a
+ * pessoa liga o recurso. */
+const fundo = createFundo({ onStatus: (msg, bad) => stepStatus('bgStatus', msg, bad) });
+{
+  const logoImg = new Image();
+  logoImg.addEventListener('load', () => drawFundoPreview());
+  logoImg.src = './icon-512.png';
+  fundo.setLogo(logoImg);
+}
+function syncFundo() { fundo.setState(state.bgState); }
+function sizeFundoCanvas() {
+  const c = $('fundoCanvas');
+  const s = outputSize(state.videoWidth || video.videoWidth || 1280, state.videoHeight || video.videoHeight || 720, 960);
+  c.width = s.width; c.height = s.height;
+}
+function drawFundoPreview() {
+  const c = $('fundoCanvas');
+  if (!state.bgState.enabled || !state.videoFile || !c.width) return;
+  const ctx = c.getContext('2d');
+  fundo.drawComposite(ctx, video, c.width, c.height);
+}
+let fundoRaf = 0;
+function fundoLoop() {
+  cancelAnimationFrame(fundoRaf);
+  const tick = () => {
+    if (!state.bgState.enabled) return;
+    if (!state.exporting) drawFundoPreview();
+    if (!video.paused && !video.ended) fundoRaf = requestAnimationFrame(tick);
+  };
+  fundoRaf = requestAnimationFrame(tick);
+}
+video.addEventListener('play', () => { if (state.bgState.enabled) fundoLoop(); });
+video.addEventListener('pause', () => { drawFundoPreview(); });
+video.addEventListener('seeked', () => { drawFundoPreview(); });
+
+$('bgToggle').addEventListener('change', async e => {
+  const on = e.target.checked;
+  state.bgState = normalizeBgState({ ...state.bgState, enabled: on });
+  syncFundo();
+  $('bgOptions').hidden = !on;
+  $('fundoCanvas').hidden = !on;
+  if (!on) { cancelAnimationFrame(fundoRaf); updatePlan(); return; }
+  sizeFundoCanvas();
+  renderBgOptions();
+  drawFundoPreview();
+  try {
+    await fundo.ensureEngine();
+  } catch {
+    state.bgState = normalizeBgState({ ...state.bgState, enabled: false });
+    syncFundo();
+    e.target.checked = false;
+    $('bgOptions').hidden = true;
+    $('fundoCanvas').hidden = true;
+    stepStatus('bgStatus', 'Não consegui baixar o recorte de fundo agora. Ele precisa de internet na primeira vez e de um navegador atual (Chrome ou Safari recentes). Desliguei o fundo — o restante do editor segue normal.', true);
+    updatePlan();
+    return;
+  }
+  fundoLoop();
+  drawFundoPreview();
+  updatePlan();
+});
+function renderBgOptions() {
+  for (const btn of document.querySelectorAll('[data-bgtype]')) {
+    btn.classList.toggle('sel', btn.getAttribute('data-bgtype') === state.bgState.type);
+  }
+  $('bgImageBox').hidden = state.bgState.type !== 'image';
+  $('bgColorBox').hidden = state.bgState.type !== 'solid';
+  renderBgColors();
+}
+function renderBgColors() {
+  for (const btn of document.querySelectorAll('[data-bgcolor]')) {
+    btn.classList.toggle('sel', (btn.getAttribute('data-bgcolor') || '').toLowerCase() === state.bgState.color);
+  }
+}
+for (const btn of document.querySelectorAll('[data-bgtype]')) {
+  btn.addEventListener('click', () => {
+    state.bgState = normalizeBgState({ ...state.bgState, type: btn.getAttribute('data-bgtype') });
+    syncFundo();
+    renderBgOptions();
+    drawFundoPreview();
+    updatePlan();
+  });
+}
+$('bgImageFile').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.addEventListener('load', () => {
+    fundo.setImage(img);
+    state.bgState = normalizeBgState({ ...state.bgState, imageName: f.name });
+    $('bgImageName').textContent = f.name;
+    stepStatus('bgStatus', 'Imagem do fundo pronta.');
+    drawFundoPreview();
+  });
+  img.addEventListener('error', () => {
+    URL.revokeObjectURL(url);
+    stepStatus('bgStatus', 'Não consegui ler essa imagem. Tente outra, em JPG ou PNG.', true);
+  });
+  img.src = url;
+});
+for (const btn of document.querySelectorAll('[data-bgcolor]')) {
+  btn.addEventListener('click', () => {
+    state.bgState = normalizeBgState({ ...state.bgState, color: btn.getAttribute('data-bgcolor') });
+    $('bgColor').value = state.bgState.color;
+    syncFundo();
+    renderBgColors();
+    drawFundoPreview();
+    updatePlan();
+  });
+}
+$('bgColor').addEventListener('input', e => {
+  state.bgState = normalizeBgState({ ...state.bgState, color: e.target.value });
+  syncFundo();
+  renderBgColors();
+  drawFundoPreview();
+});
+$('bgFeather').addEventListener('input', e => {
+  state.bgState = normalizeBgState({ ...state.bgState, feather: Number(e.target.value) });
+  $('bgFeatherVal').textContent = state.bgState.feather + ' px';
+  syncFundo();
+  drawFundoPreview();
+});
+
 /* ---------------- Plano e avisos ---------------- */
 function currentPlan() {
   const t = effectiveTrim();
@@ -712,6 +846,7 @@ function updatePlan() {
   $('planSummary').textContent = 'Vídeo final: ' + formatTime(plan.outDuration) +
     ' · áudio novo ' + Math.round(plan.gains.novo * 100) + '% · som original ' + Math.round(plan.gains.original * 100) + '%' +
     (state.trimEnabled ? ' · com corte' : ' · sem corte') +
+    (state.bgState.enabled ? ' · fundo trocado (' + describeBgType(state.bgState.type) + ')' : '') +
     (plan.cuts.length ? ' · ' + plan.cuts.length + (plan.cuts.length === 1 ? ' trecho do meio cortado' : ' trechos do meio cortados') : '') +
     (plan.speed !== 1 ? ' · vídeo a ' + String(plan.speed.toFixed(2)).replace('.', ',') + '×' : '');
   const w = $('planWarnings');
@@ -746,6 +881,15 @@ async function exportVideo() {
   if (!window.MediaRecorder || !recMime) { stepStatus('exportStatus', 'Este navegador não grava vídeo. Abra no Chrome ou Safari atual.', true); return; }
   ensureGraph();
   if (!graph.streamDest) { stepStatus('exportStatus', 'Este navegador não mistura o som para exportar.', true); return; }
+  if (state.bgState.enabled) {
+    /* Com o fundo ligado, o motor de recorte precisa estar pronto antes
+     * de gravar: sem ele, o vídeo sairia sem o efeito que a pessoa pediu. */
+    syncFundo();
+    try { await fundo.ensureEngine(); } catch {
+      stepStatus('exportStatus', 'O fundo está ligado, mas o recorte não carregou neste aparelho. Confira a internet ou desligue o fundo para exportar sem ele.', true);
+      return;
+    }
+  }
   const plan = currentPlan();
   const firstStart = plan.segments.length ? plan.segments[0].start : plan.trim.start;
   state.exporting = true;
@@ -777,7 +921,12 @@ async function exportVideo() {
   exportRecorder.addEventListener('stop', onExportRecorded, { once: true });
   const draw = () => {
     if (!state.exporting) return;
-    try { c2d.drawImage(video, 0, 0, size.width, size.height); } catch { /* quadro indisponível */ }
+    try {
+      /* Com o fundo ligado, a exportação desenha pela MESMA composição
+       * da prévia (drawComposite): fundo novo + pessoa recortada. */
+      if (state.bgState.enabled) fundo.drawComposite(c2d, video, size.width, size.height);
+      else c2d.drawImage(video, 0, 0, size.width, size.height);
+    } catch { /* quadro indisponível */ }
     if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(draw);
     else requestAnimationFrame(draw);
   };

@@ -173,9 +173,9 @@ test('formatTime e formatSeconds em pt-BR', () => {
   assert.equal(formatSeconds(75), '1:15');
 });
 
-test('página do editor e registros: arquivos novos entram no SW 4.0.35', () => {
+test('página do editor e registros: arquivos novos entram no SW 4.0.41', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.ok(sw.includes("const CACHE='aps-shell-4.0.35'"), 'cache novo');
+  assert.ok(sw.includes("const CACHE='aps-shell-4.0.41'"), 'cache novo');
   for (const f of ['editor-video.html', 'aps-video-editor.js', 'aps-video-editor-core.js']) {
     assert.ok(sw.includes("'" + f + "'"), 'SW serve ' + f);
   }
@@ -362,7 +362,7 @@ test('v2 na página: controles de corte do meio, velocidade e quadro a quadro ex
     'btnFrameBack', 'btnFrameFwd', 'frameReadout', 'offsetReadout2']) {
     assert.ok(html.includes('id="' + id + '"'), 'editor-video.html tem #' + id);
   }
-  assert.ok(html.includes('aps-video-editor.js?v=2'), 'página carrega o editor v2');
+  assert.ok(html.includes('aps-video-editor.js?v=3'), 'página carrega o editor v2');
   const js = readFileSync(new URL('../aps-video-editor.js', import.meta.url), 'utf8');
   for (const frag of ['normalizeCuts', 'keptSegments', 'videoToOutput', 'stepFrame', 'clampSpeed', 'playbackRate']) {
     assert.ok(js.includes(frag), 'aps-video-editor.js usa ' + frag);

@@ -208,6 +208,6 @@ test('diálogo: para o dono, abre só o aviso de conta vitalícia (sem formulár
 });
 
 test('sw.js: cache novo (4.0.35) e arquivos do checkout continuam no shell', () => {
-  assert.ok(swJs.includes("aps-shell-4.0.40"), 'a versão do cache precisa subir para o celular pegar a correção');
+  assert.ok(swJs.includes("aps-shell-4.0.41"), 'a versão do cache precisa subir para o celular pegar a correção');
   assert.ok(swJs.includes("'aps-pay.js'") && swJs.includes("'planos.html'"));
 });

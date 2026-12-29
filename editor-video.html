@@ -40,6 +40,14 @@ a.btn.ghost{background:#1a2438;color:#f0dfae;border:1px solid #5a5142}
 .cutitem{display:flex;gap:8px;align-items:center;background:#141f36;border:1px solid #746344;border-radius:10px;padding:8px 10px;margin:8px 0 0;font-size:14px}
 .cutitem span{flex:1}
 .cutitem button{width:auto;min-height:40px;margin:0;padding:6px 12px;font-size:13px}
+canvas#fundoCanvas{width:100%;border-radius:12px;background:#000;margin:8px 0}
+.checkrow{display:flex;align-items:center;gap:10px;font-weight:700;color:#f4d99f;margin:10px 0;cursor:pointer}
+.checkrow input{width:22px;height:22px;accent-color:#e0aa33;flex:none}
+button.sel{background:#e0aa33;color:#16181d;border-color:#e0aa33}
+.swatches{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.swatches button{width:44px;height:44px;min-height:44px;border-radius:10px;border:2px solid #5a5142;margin:0;padding:0}
+.swatches button.sel{border-color:#e0aa33;box-shadow:0 0 0 2px #e0aa33}
+input[type=color]{width:100%;height:48px;border:1px solid #5a5142;border-radius:10px;background:#1a2438;padding:4px;margin:6px 0 2px}
 </style></head><body><main>
 <div class="brand"><a href="./index.html">APS AUDIO ENGINE</a></div>
 <h1>🎬 Editor de vídeo</h1>
@@ -163,8 +171,42 @@ a.btn.ghost{background:#1a2438;color:#f0dfae;border:1px solid #5a5142}
     <input type="range" id="volOriginal" min="0" max="100" step="1" value="0"></label>
 </section>
 
+<section class="card" id="stepFundo" hidden>
+  <h2>5 · Fundo do vídeo</h2>
+  <p class="sub">Tire o fundo do seu vídeo e coloque outro no lugar: o fundo da marca APS — com a logo e o site, já pronto —, uma imagem sua, uma cor, ou o fundo original desfocado. Confira o resultado no quadro abaixo enquanto a prévia toca: é exatamente assim que o vídeo final sai.</p>
+  <label class="checkrow"><input type="checkbox" id="bgToggle"> Tirar o fundo do vídeo</label>
+  <p class="meta" id="bgStatus"></p>
+  <canvas id="fundoCanvas" hidden></canvas>
+  <div id="bgOptions" hidden>
+    <div class="row">
+      <button type="button" class="ghost small" data-bgtype="aps">🌆 Fundo APS (logo + site)</button>
+      <button type="button" class="ghost small" data-bgtype="image">🖼 Imagem minha</button>
+      <button type="button" class="ghost small" data-bgtype="solid">🎨 Cor</button>
+      <button type="button" class="ghost small" data-bgtype="blur">🌫 Desfocar o original</button>
+    </div>
+    <div id="bgImageBox" hidden>
+      <label class="choose">🖼 Escolher a imagem do fundo<input id="bgImageFile" type="file" accept="image/*"></label>
+      <p class="name" id="bgImageName"></p>
+    </div>
+    <div id="bgColorBox" hidden>
+      <div class="swatches" id="bgSwatches">
+        <button type="button" data-bgcolor="#050d1f" style="background:#050d1f" aria-label="Azul-marinho APS"></button>
+        <button type="button" data-bgcolor="#000000" style="background:#000000" aria-label="Preto"></button>
+        <button type="button" data-bgcolor="#ffffff" style="background:#ffffff" aria-label="Branco"></button>
+        <button type="button" data-bgcolor="#23262b" style="background:#23262b" aria-label="Grafite"></button>
+        <button type="button" data-bgcolor="#2e0a18" style="background:#2e0a18" aria-label="Vinho"></button>
+        <button type="button" data-bgcolor="#0b2e1f" style="background:#0b2e1f" aria-label="Verde-escuro"></button>
+      </div>
+      <label class="field">Ou escolha a cor que quiser<input type="color" id="bgColor" value="#050d1f"></label>
+    </div>
+    <label class="field">Suavidade da borda do recorte · <output id="bgFeatherVal">6 px</output>
+      <input type="range" id="bgFeather" min="0" max="20" step="1" value="6"></label>
+    <p class="meta">O recorte é feito no seu aparelho, na hora, e a qualidade depende da luz e do contraste entre você e o fundo. Em celular mais fraco, a prévia com o fundo pode ficar mais lenta — a exportação grava do mesmo jeito, com o mesmo recorte. O modelo do recorte é pequeno e baixa só na primeira vez, com internet.</p>
+  </div>
+</section>
+
 <section class="card" id="stepExport">
-  <h2>5 · Exportar</h2>
+  <h2>6 · Exportar</h2>
   <div id="planBox" hidden>
     <p class="sub" id="planSummary"></p>
     <ul id="planWarnings" hidden></ul>
@@ -193,5 +235,5 @@ a.btn.ghost{background:#1a2438;color:#f0dfae;border:1px solid #5a5142}
 <script src="./aps-auth.js"></script>
 <script src="./aps-maestro-library.js?v=1"></script>
 <script>if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("./sw.js").catch(()=>{});</script>
-<script type="module" src="./aps-video-editor.js?v=2"></script>
+<script type="module" src="./aps-video-editor.js?v=3"></script>
 </body></html>

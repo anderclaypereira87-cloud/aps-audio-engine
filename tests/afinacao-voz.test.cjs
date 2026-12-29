@@ -142,7 +142,7 @@ test('estático: DAW liga o painel, o botão no canal e o SW entrega tudo (4.0.3
   assert.ok(dawHtml.includes('aps-afinacao-voz.js?v=1'), 'a DAW carrega o módulo novo');
   assert.ok(dawHtml.includes('APSAutoPitch.mount'), 'o AutoPitch rápido continua montado no canal');
   assert.ok(swJs.includes("'aps-afinacao-voz.js'"), 'SW precacheia o módulo novo');
-  assert.ok(/const CACHE='aps-shell-4\.0\.40'/.test(swJs), 'CACHE do shell é aps-shell-4.0.40 nesta frente');
+  assert.ok(/const CACHE='aps-shell-4\.0\.41'/.test(swJs), 'CACHE do shell é aps-shell-4.0.41 nesta frente');
 });
 
 test('estático: o editor conhece harmonia e a faixa do original', () => {

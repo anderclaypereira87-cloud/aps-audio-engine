@@ -170,7 +170,7 @@ test('entrada: a tela inicial leva ao Modo Ao Vivo', () => {
 
 test('SW 4.0.39 registra a página e o módulo do Modo Ao Vivo', () => {
   const sw = read('sw.js');
-  assert.ok(/const CACHE='aps-shell-4\.0\.39'/.test(sw), 'CACHE do shell é aps-shell-4.0.39 nesta frente');
+  assert.ok(/const CACHE='aps-shell-4\.0\.41'/.test(sw), 'CACHE do shell é aps-shell-4.0.41 nesta frente');
   assert.ok(sw.includes("'ao-vivo.html'"), 'SW guarda a página');
   assert.ok(sw.includes("'aps-ao-vivo.js'"), 'SW guarda o módulo');
 });

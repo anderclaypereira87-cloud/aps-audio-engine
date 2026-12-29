@@ -446,6 +446,6 @@ test('pinos: telas ligadas — Voz Studio com oferta/portões, planos com o cart
   assert.ok(planosHtml.includes('data-p="voz_studio_mensal"'), 'cartão do opcional em planos.html');
   assert.ok(planosHtml.includes('id="apsVozQuotaLine"') && planosHtml.includes('aps-voz-quota.js'), 'planos.html mostra o saldo do opcional');
   assert.ok(separadorHtml.includes('aps-voz-quota.js'), 'separador.html carrega a trava do opcional');
-  assert.ok(swJs.includes("const CACHE='aps-shell-4.0.40'"), 'SW sobe para 4.0.40');
+  assert.ok(swJs.includes("const CACHE='aps-shell-4.0.41'"), 'SW sobe para 4.0.41');
   assert.ok(swJs.includes("'aps-voz-quota.js'") && swJs.includes("'voice-singer.html'"), 'SW serve o módulo do opcional e a página do Voz Studio');
 });
