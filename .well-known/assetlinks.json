@@ -5,7 +5,8 @@
       "namespace": "android_app",
       "package_name": "br.com.apsaudio",
       "sha256_cert_fingerprints": [
-        "FA:7B:44:90:BC:AF:E4:7C:D3:CF:F9:CC:B1:B7:5E:24:55:68:E3:16:B8:DB:61:CD:7B:9D:6C:6A:A5:56:24:31"
+        "FA:7B:44:90:BC:AF:E4:7C:D3:CF:F9:CC:B1:B7:5E:24:55:68:E3:16:B8:DB:61:CD:7B:9D:6C:6A:A5:56:24:31",
+        "54:75:CB:3F:6B:C3:8D:0D:D4:9D:D5:44:57:2A:21:89:BA:6A:CA:B5:F3:69:2E:C8:33:3B:4D:1A:C2:99:03:E7"
       ]
     }
   }
