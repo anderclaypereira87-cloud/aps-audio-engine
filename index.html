@@ -3,9 +3,11 @@
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(circle at 52% -12%,#30283b 0,transparent 42%),var(--bg);color:#f4f0e8;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit;text-decoration:none}main{width:min(1080px,100%);margin:auto;padding:18px 20px 72px}
-.header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+.header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.08em}.brand-mark{background:linear-gradient(125deg,#f1d48b,#ae7e34);color:#141820;border-radius:12px;padding:9px 12px;font-size:22px}.brand small{display:block;font-size:10px;color:#c8b287;letter-spacing:.14em}
-.nav-link{border:1px solid #756446;border-radius:11px;padding:9px 13px;font-size:13px;color:#f5d498;font-weight:700}
+.header-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+.nav-link{border:1px solid #756446;border-radius:11px;padding:9px 13px;font-size:13px;color:#f5d498;font-weight:700;white-space:nowrap}
+.nav-link.primary{background:#e1bc74;border-color:#e1bc74;color:#151923}
 .hero{padding:clamp(22px,5vw,48px);border:1px solid #74603d;border-radius:24px;background:linear-gradient(132deg,#1c2232,#121822 65%,#29202a)}
 .eyebrow{font-size:12px;color:#edcc90;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
 h1{font-size:clamp(32px,5vw,54px);line-height:1.09;letter-spacing:-.035em;margin:12px 0 16px;max-width:670px}
@@ -30,7 +32,7 @@ footer{color:#adb8c8;font-size:12px;text-align:center;padding-top:25px}
 @media(max-width:700px){main{padding:15px 14px 55px}.actions,.grid{grid-template-columns:1fr 1fr}.hero{padding:24px 18px}.tool{min-height:115px}}
 @media(max-width:520px){.actions,.grid,.links{grid-template-columns:1fr}.header{margin-bottom:16px}.brand{font-size:13px}.hero h1{font-size:34px}.tool{min-height:0}.btn{justify-content:flex-start;padding-left:18px}.section-title{margin-top:23px}}
 </style><link rel="stylesheet" href="./aps-tour.css?v=350"><script src="./aps-tour.js?v=360" defer></script></head><body><main>
-<header class="header"><a class="brand" href="./index.html"><span class="brand-mark">APS</span><span>AUDIO ENGINE<small>GRAVE · SEPARE · TRANSFORME</small></span></a><a class="nav-link" href="./login.html">Entrar na conta</a></header>
+<header class="header"><a class="brand" href="./index.html"><span class="brand-mark">APS</span><span>AUDIO ENGINE<small>GRAVE · SEPARE · TRANSFORME</small></span></a><nav class="header-actions" aria-label="Conta"><a class="nav-link primary" href="./login.html">Criar conta grátis</a><a class="nav-link" href="./login.html">Entrar na conta</a></nav></header>
 <section class="hero"><span class="eyebrow">Estúdio de música no navegador</span><h1>Sua música merece um estúdio completo.</h1><p>Grave suas pistas, edite a execução, separe instrumentos e prepare sua mixagem em um só lugar. Comece pelas ferramentas que já estão disponíveis.</p>
 <div class="actions"><a class="btn primary" href="./quantizacao.html?v=1">🎯 QUANTIZAÇÃO PROFISSIONAL</a><a class="btn" href="./daw.html?modulo=gravacao">🎚 Abrir estúdio</a><a class="btn" href="./separador.html">🎤 Separar instrumentos</a><a class="btn" href="./projetos.html">📁 Meus projetos</a></div>
 <p class="note">O separador ainda é experimental em aparelhos com pouca memória. Teste primeiro com 10 segundos antes de processar uma música longa.</p></section>
