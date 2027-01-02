@@ -1,10 +1,18 @@
-const CACHE='aps-shell-4.0.41';
+/* APS — Service worker / offline de verdade (02/01/2027).
+   Shell: TODOS os módulos do app (lista gerada dos arquivos reais do
+   repositório, incluindo gravação multicanal e aps-offline.js), guardados
+   na primeira visita com internet e servidos do cache sem internet,
+   atualizando em segundo plano quando há rede.
+   Runtime sob demanda: kits de bateria, gabinetes de baixo (IR), timbres,
+   samples e modelos que a pessoa realmente usar online ficam guardados
+   no aparelho para o uso offline — sem baixar dezenas de MB de uma vez. */
+const CACHE='aps-shell-4.0.42';
+const RUNTIME='aps-runtime-v1';
 const BASE=new URL('./',self.location).pathname;
-const FILES=['index.html','ensaio.html','professor.html','cifra-ao-vivo.html','palco.html','ao-vivo.html','aps-ao-vivo.js','aps-live.js','aps-live.css','divulgar.html','registro.html','master-referencia.html','afinacao.html', 'melody-engine.html', 'login.html', 'auth-config.js',  'painel.html', 'daw.html', 'aps-daw-plus.js', 'aps-daw-io.js', 'aps-daw-video.js', 'aps-daw-separator.js', 'aps-drum-kit-map.js', 'aps-drum-timbre.js', 'editor-video.html', 'aps-video-editor.js', 'aps-video-editor-core.js', 'aps-video-sync.js', 'aps-video-extract.js', 'aps-video-fundo.js', 'aps-video-fundo-core.js', 'midia.html', 'bateria.html', 'separador.html', 'separador.js', 'separador-worker.js', 'aps-sep-core.js', 'aps-drum-pieces.js', 'partitura-pro.html', 'partitura-pro.js', 'aps-transcribe.js', 'vendor/vexflow/vexflow.js', 'aps-mix-assistant.js','aps-master.js', 'aps-mix-assistant.css', 'aps-studio-pro.css', 'aps-studio-pro.js', 'projetos.html','aps-projects.js','drive-config.js','aps-plans.js','aps-pay.js','aps-quota.js','aps-maestro-quota.js','aps-voz-quota.js','voice-singer.html','planos.html','aps-vocal.js','aps-clean.js','aps-share.js','aps-score.js','aps-chords.js','aps-loops.js','aps-tour.js','aps-tour.css','aps-daw-pro.js','aps-daw-pro.css','aps-instrument.js','aps-recognize.js','aps-estilos.js','aps-estilos-data.js','banda.html','kit.html','aps-gen.js','aps-lib.js','afinador.html','quantizacao.html','aps-elastic-core.js','aps-elastic-engine.js','aps-elastic-worker.js','aps-elastic.js','aps-elastic-quant-ui.js','aps-apply-play.js','aps-elastic-tune-ui.js','aps-quant-core.js','aps-quant-daw.js','aps-afinacao-voz.js','aps-quant-rhythm.js','aps-quant-multitrack.js','aps-tuner-worklet.js','aps-autopitch.js','aps-autopitch-worklet.js','vendor/signalsmith-stretch/signalsmith-stretch-wasm.js','vendor/swift-f0/model.onnx','vendas.html','musica-ia.html','aps-lyria.js','arranjo.html','midi-sampler.html','aps-midi.js','midi-sampler.js','aps-midi-daw.js','aps-audio-big.js','aps-arranjo.js','aps-arranjo-daw.js','aps-arranjo-acordes.js','aps-transcribe.js','aps-ia-comandos.js','vendor/lame.min.js','manifest.json', 'icon-192.png', 'icon-512.png'];
-
-// Core pages are required for installation. Optional assets are cached best-effort,
-// so one missing legacy file does not prevent the offline shell from installing.
-const CORE=['index.html','melody-engine.html','afinacao.html','manifest.json'];
+const FILES=["admin.html", "afinacao.html", "afinador.html", "ao-vivo.html", "aps-afinacao-voz.js", "aps-ao-vivo.js", "aps-apply-play.js", "aps-arranjo-acordes.js", "aps-arranjo-daw.js", "aps-arranjo.js", "aps-audio-big.js", "aps-auth.js", "aps-autopitch-worklet.js", "aps-autopitch.js", "aps-chords.js", "aps-clean.js", "aps-cloud-projects.js", "aps-daw-io.js", "aps-daw-plus.js", "aps-daw-pro.css", "aps-daw-pro.js", "aps-daw-separator.js", "aps-daw-video.js", "aps-drum-kit-map.js", "aps-drum-pieces.js", "aps-drum-timbre.js", "aps-elastic-core.js", "aps-elastic-engine.js", "aps-elastic-quant-ui.js", "aps-elastic-tune-ui.js", "aps-elastic-worker.js", "aps-elastic.js", "aps-eq-grafico-core.js", "aps-eq-grafico.js", "aps-estilos-data.js", "aps-estilos.js", "aps-fx-core.js", "aps-fx-rack.css", "aps-fx-rack.js", "aps-gen.js", "aps-ia-comandos.js", "aps-instrument.js", "aps-lib.js", "aps-live.css", "aps-live.js", "aps-loops.js", "aps-lyria.js", "aps-maestro-library.js", "aps-maestro-quota.js", "aps-master.js", "aps-mastering.js", "aps-midi-daw.js", "aps-midi.js", "aps-mix-assistant.css", "aps-mix-assistant.js", "aps-multicanal.js", "aps-offline.js", "aps-pay.js", "aps-plans.js", "aps-projects.js", "aps-quant-core.js", "aps-quant-daw.js", "aps-quant-multitrack.js", "aps-quant-rhythm.js", "aps-quota.js", "aps-recognize.js", "aps-score.js", "aps-sep-core.js", "aps-share.js", "aps-studio-pro.css", "aps-studio-pro.js", "aps-tour.css", "aps-tour.js", "aps-transcribe.js", "aps-tuner-worklet.js", "aps-video-editor-core.js", "aps-video-editor.js", "aps-video-enhance.js", "aps-video-extract.js", "aps-video-fundo-core.js", "aps-video-fundo.js", "aps-video-sync.js", "aps-vocal.js", "aps-voz-quota.js", "arranjo.html", "auth-callback.html", "auth-config.js", "banda.html", "bateria.html", "cadastro.html", "central-media/audio-preview-worklet.js", "central-media/media-io.js", "central-media/media-ui.js", "central-media/media-worker.js", "central-media/media.css", "cifra-ao-vivo.html", "cofre-integracoes.html", "conta.html", "daw.html", "divulgar.html", "drive-config.js", "editor-video.html", "ensaio.html", "excluir-conta.html", "icon-192.png", "icon-512.png", "index.html", "kit.html", "kits/kits.json", "login.html", "manifest.json", "master-referencia.html", "melody-engine.html", "midi-sampler.html", "midi-sampler.js", "midia.html", "musica-ia.html", "painel.html", "palco.html", "partitura-pro.html", "partitura-pro.js", "planos.html", "privacidade.html", "professor.html", "projetos.html", "quantizacao.html", "redefinir-senha.html", "registro.html", "separador-bateria.html", "separador-bateria.js", "separador-worker.js", "separador.html", "separador.js", "usuarios.html", "vendas.html", "vendor/lame.min.js", "vendor/signalsmith-stretch/signalsmith-stretch-wasm.js", "vendor/swift-f0/model.onnx", "vendor/vexflow/vexflow.js", "voice-singer.html"];
+const CORE=['index.html','daw.html','melody-engine.html','afinacao.html','manifest.json'];
+const RUNTIME_PREFIXES=['kits/','ir-assets/','lib/','vendor/','models/','central-media/'];
+const RUNTIME_EXT=/\.(wav|mp3|ogg|flac|json|onnx|wasm|js|css|png|jpg|jpeg|webp)$/i;
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
@@ -22,12 +30,28 @@ self.addEventListener('fetch',event=>{
  const req=event.request;if(req.method!=='GET')return;
  const url=new URL(req.url);if(url.origin!==self.location.origin)return;
  const rel=url.pathname.startsWith(BASE)?url.pathname.slice(BASE.length):'';
- if(!FILES.includes(rel)&&rel!=='')return;
+ const isShell=FILES.includes(rel)||rel==='';
+ const isRuntime=!isShell&&RUNTIME_PREFIXES.some(p=>rel.startsWith(p))&&RUNTIME_EXT.test(rel);
+ if(!isShell&&!isRuntime)return;
  event.respondWith((async()=>{
-  const cache=await caches.open(CACHE);
+  const cache=await caches.open(isRuntime?RUNTIME:CACHE);
   const cached=await cache.match(req,{ignoreSearch:true});
-  if(cached){event.waitUntil(fetch(req).then(response=>{if(response.ok)return cache.put(req,response.clone())}).catch(()=>{}));return cached;}
-  try{const response=await fetch(req);if(response.ok)event.waitUntil(cache.put(req,response.clone()));return response;}
-  catch(e){if(req.mode==='navigate'){const fallback=await cache.match(BASE+'index.html');if(fallback)return fallback;}return Response.error();}
+  if(cached){
+   event.waitUntil(fetch(req).then(r=>{if(r.ok)return cache.put(req,r.clone())}).catch(()=>{}));
+   return cached;
+  }
+  try{
+   const response=await fetch(req);
+   if(response.ok)event.waitUntil(cache.put(req,response.clone()));
+   return response;
+  }catch(e){
+   if(req.mode==='navigate'){
+    const page=await cache.match(BASE+(rel||'index.html'),{ignoreSearch:true});
+    if(page)return page;
+    const fallback=await cache.match(BASE+'index.html');
+    if(fallback)return fallback;
+   }
+   return Response.error();
+  }
  })());
 });

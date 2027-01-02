@@ -179,7 +179,10 @@ async function save(rec,blob,{silent=false}={}){
       return null;
     }
     const s=await session();
-    if(!s)return null; // deslogado: fica só no aparelho, como sempre foi
+    if(!s){ // sem sessão (offline ou deslogado): entra na fila e sobe quando der
+      if(root.APSOffline&&root.navigator&&root.navigator.onLine===false){APSOffline.queueAdd(rec);note('Sem internet: “'+rec.name+'” está salvo neste aparelho e sobe para a sua conta quando a internet voltar.');}
+      return null;
+    }
     const store=root.localStorage,map=readMap(store),entry=map[rec.id];
     if(silent&&!shouldSyncSilent(entry,Date.now(),blob.size))return entry?{cloudId:entry.cloudId}:null;
     let cloudId=entry&&entry.cloudId||null,oldPartIds=[];
@@ -217,11 +220,26 @@ async function save(rec,blob,{silent=false}={}){
     renderList().catch(()=>{});
     return {cloudId};
   }catch(e){
-    note('Não foi possível guardar na nuvem agora ('+(e&&e.message||'erro')+'). O projeto está salvo neste aparelho.');
+    if(root.APSOffline&&rec&&!flushing)APSOffline.queueAdd(rec);
+    note('Não foi possível guardar na nuvem agora ('+(e&&e.message||'erro')+'). O projeto está salvo neste aparelho e entra na fila para subir quando a internet voltar.');
     return null;
   }
 }
 
+let flushing=false;
+async function flushQueue(){
+  if(flushing||!root.APSOffline||!root.APSProjects)return {done:[],pending:[]};
+  if(root.navigator&&root.navigator.onLine===false)return {done:[],pending:APSOffline.queueList().map(x=>x.id)};
+  flushing=true;
+  try{
+    const out=await APSOffline.queueFlush(
+      async id=>{const r=await APSProjects.get(id);return r?{rec:r,blob:r.blob}:null;},
+      async (rec,blob)=>{const r=await save(rec,blob);return !!r;}
+    );
+    if(out.done.length)note('Internet de volta: '+out.done.length+' projeto(s) da fila guardado(s) na sua conta.');
+    return out;
+  }finally{flushing=false;}
+}
 async function list(){
   const s=await session();
   if(!s)return null;
@@ -477,6 +495,7 @@ function mount(){
   fallbackTimer=setTimeout(()=>{fallbackTimer=null;fallbackMount();},FALLBACK_MS);
 }
 
-root.APSCloudProjects={save,list,open,remove,session,mount,note};
+root.APSCloudProjects={save,list,open,remove,session,mount,note,flushQueue};
+if(root.addEventListener){root.addEventListener('online',()=>{flushQueue().catch(()=>{});});setTimeout(()=>{flushQueue().catch(()=>{});},4000);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
 })(typeof window!=='undefined'?window:globalThis);
